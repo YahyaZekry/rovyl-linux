@@ -11,7 +11,6 @@ import {
 import { getIcon } from '../iconMap';
 import { SmartIcon } from './SmartIcon';
 
-const isWindows = navigator.userAgent.includes('Windows');
 
 /**
  * The two strips beside the open wheel.
@@ -336,7 +335,7 @@ function StatusDockPlate({
         <button
           type="button"
           className="zn-dock-icon-button"
-          title={`${networkTitle(status)} — click for ${isWindows ? 'Microsoft Windows' : 'your system'} network settings`}
+          title={`${networkTitle(status)} — click for your system network settings`}
           aria-label={networkTitle(status)}
           tabIndex={-1}
           {...swallowProps}
@@ -384,7 +383,7 @@ function StatusDockPlate({
         <button
           type="button"
           className="zn-dock-icon-button zn-dock-clock"
-          title={`Click for ${isWindows ? "Microsoft Windows" : "your system"} date and time settings`}
+          title="Click for your system date and time settings"
           aria-label={`Time ${time}, ${date}`}
           tabIndex={-1}
           {...swallowProps}
