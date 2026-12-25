@@ -1,6 +1,6 @@
 # Release checklist
 
-> Updated: 2026-12-25. v1.20.0 is published on GitHub and the AUR.
+> Updated: 2026-12-25. v1.20.1 is published on GitHub and the AUR.
 
 ## Release notes
 
@@ -24,6 +24,12 @@ while downloading system dependencies because package servers could not be resol
 (`security.ubuntu.com` / `archive.ubuntu.com`); these runs did not reach code validation.
 Failed jobs were retried once; results remain pending. Wayland E2E was still running
 when checked. The older successful run links below do not verify this latest commit.
+
+## v1.20.1 publication (2026-12-25)
+
+- [x] [Linux builds](https://github.com/YahyaZekry/rovyl-linux/actions/runs/51764138882) passed, including rpm installs on Fedora and openSUSE Tumbleweed; [AUR publish](https://github.com/YahyaZekry/rovyl-linux/actions/runs/51764678095) and the container image passed.
+- [x] One AppImage, four deb files, one rpm. AUR commit `6d12f8d` is 1.20.1-1; built from the AUR with makepkg, checksum passed.
+- [ ] The rpm on a real desktop: issue #7.
 
 ## v1.20.0 publication (2026-12-25)
 

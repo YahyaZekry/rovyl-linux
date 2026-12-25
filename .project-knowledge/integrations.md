@@ -30,7 +30,7 @@
 
 ## Distribution status (verified 2026-12-25)
 
-- **AUR**: [rovyl-bin](https://aur.archlinux.org/packages/rovyl-bin) is at **1.20.0-1** (commit `0f09a71`), maintained by `TheBearCode`.
+- **AUR**: [rovyl-bin](https://aur.archlinux.org/packages/rovyl-bin) is at **1.20.1-1** (commit `6d12f8d`), maintained by `TheBearCode`.
 - **Chaotic-AUR GitHub request**: [chaotic-aur/packages#4539](https://github.com/chaotic-aur/packages/issues/4539) remains **open**, labelled `request:new-pkg`, `needs-triage`, and `info:prebuilt`. The author's Linux-port explanation is present, and `waiting:issuer-feedback` was removed; no acceptance is recorded.
 - **Chaotic-AUR GitLab submission**: [pkgbuilds !3910](https://gitlab.com/chaotic-aur/pkgbuilds/-/merge_requests/3910) is **closed without merge** (`merged_at=null`, closed 2026-10-07). The `rovyl-bin` directory lookup on upstream `main` returns 404. Do not describe this as accepted or available from Chaotic-AUR.
 - **RPM**: attached to GitHub releases from 1.20.1; install-tested on Fedora and openSUSE in CI. No repository yet (COPR possible).
