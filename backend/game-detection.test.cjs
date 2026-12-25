@@ -24,6 +24,14 @@ test("recognizes engine marker files beside an otherwise ordinary executable", (
   }
 });
 
+test("recognizes native Linux and Proton games, not the desktop", () => {
+  const steam = "/home/u/.local/share/Steam/";
+  assert.equal(detectGameExecutable({ exePath: `${steam}steamapps/common/Hades/Hades` }), true);
+  assert.equal(detectGameExecutable({ exePath: `${steam}steamapps/common/Proton 9.0/files/bin/wine64-preloader` }), true);
+  assert.equal(detectGameExecutable({ exePath: `${steam}ubuntu12_64/steamwebhelper` }), false);
+  assert.equal(detectGameExecutable({ exePath: "/usr/bin/konsole" }), false);
+});
+
 test("does not classify a normal executable without game evidence", () => {
   assert.equal(detectGameExecutable({ exePath: "C:\\Tools\\Editor\\Editor.exe" }), false);
 });

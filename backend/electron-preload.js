@@ -17,7 +17,7 @@ contextBridge.exposeInMainWorld("electron", {
   getBuildChannel: () => ipcRenderer.invoke("get-build-channel"),
   getUpdateState: () => ipcRenderer.invoke("get-update-state"),
   checkForUpdates: () => ipcRenderer.invoke("check-for-updates"),
-  installUpdateNow: () => ipcRenderer.send("install-update-now"),
+  installUpdateNow: (reopen) => ipcRenderer.send("install-update-now", reopen),
   /** Auto-update state — feeds the badge on the radial's hub. */
   onUpdateState: (callback) => {
     const listener = (_event, payload) => callback(payload);
@@ -32,11 +32,12 @@ contextBridge.exposeInMainWorld("electron", {
    * A login start belongs in the tray, and that is decided in the first render or not at all — an
    * awaited answer would show the Settings window and then hide it again at every sign-in.
    */
-  openedAtLogin: (() => {
+  ...(() => {
     try {
-      return ipcRenderer.sendSync("get-launch-flags")?.openedAtLogin === true;
+      const flags = ipcRenderer.sendSync("get-launch-flags");
+      return { openedAtLogin: flags?.openedAtLogin === true, startInTray: flags?.startInTray === true };
     } catch (e) {
-      return false;
+      return { openedAtLogin: false, startInTray: false };
     }
   })(),
   appSupportsRecents: (appName, appCommand) => ipcRenderer.invoke("app-supports-recents", appName, appCommand),
@@ -108,6 +109,12 @@ contextBridge.exposeInMainWorld("electron", {
 
   /** The wheel is finished: main returns the overlay to an invisible, click-through idle box. */
   closeRadial: () => ipcRenderer.send("close-radial"),
+  /**
+   * The wheel has been painted away. Main parks the window off the desktop on every close so the
+   * launcher leaves the screen on the click rather than on the next frame the renderer manages to
+   * produce; this is what tells it the surface is empty and the idle box can come back.
+   */
+  notifyRadialCleared: () => ipcRenderer.send("radial-cleared"),
   /** Main took the wheel down without being asked (Settings opened over it, quit). */
   onRadialHidden: (callback) => {
     const listener = () => callback();
@@ -233,11 +240,9 @@ contextBridge.exposeInMainWorld("electron", {
     ipcRenderer.invoke("get-installed-apps", forceRefresh),
   getOnboardingApps: () => ipcRenderer.invoke("get-onboarding-apps"),
   getStartupApps: () => ipcRenderer.invoke("get-startup-apps"),
-  relaunchApp: () => ipcRenderer.send("relaunch-app"),
   // Settings
   getSettings: () => ipcRenderer.invoke("get-settings"),
   setSettings: (settings) => ipcRenderer.send("set-settings", settings),
-  openSettingsWindow: () => ipcRenderer.send("open-settings-window"),
   resetConfig: () => ipcRenderer.send("reset-config"),
   toggleSettings: () => ipcRenderer.send("toggle-settings"),
   setBackgroundMaterial: (material) =>

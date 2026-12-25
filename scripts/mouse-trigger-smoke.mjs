@@ -163,7 +163,7 @@ check(() => assert.ok(/mouseTriggerAllowsHold\(binding\.token\)[\s\S]{0,120}"hol
 
 const panel = readFileSync(new URL("../src/components/PrecisionSettings.tsx", import.meta.url), "utf8");
 
-check(() => assert.ok(panel.includes("kind: isLinux ? 'segmented' : 'mouseButton'"), "Linux offers only the helper's supported buttons"));
+check(() => assert.ok(/key: 'mouseButton'[\s\S]{0,300}kind: 'segmented'[\s\S]{0,250}'middle'[\s\S]{0,80}'x1'[\s\S]{0,80}'x2'/.test(panel), "Linux offers only the helper's supported buttons"));
 
 check(() => assert.ok(/const triggerAllowsHold = mouseTriggerAllowsHold\(/.test(panel),
   "the panel stopped asking whether this binding has a gesture to choose"));

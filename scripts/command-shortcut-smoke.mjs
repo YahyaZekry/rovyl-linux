@@ -11,12 +11,14 @@
  */
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { createRequire } from "node:module";
 import os from "node:os";
 import fs from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+const linuxDesktop = createRequire(import.meta.url)("../backend/linux-desktop.cjs");
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const mainSource = readFileSync(join(root, "backend", "electron-main.js"), "utf8");
 const typesSource = readFileSync(join(root, "src", "types.ts"), "utf8");
@@ -36,19 +38,80 @@ const end = mainSource.indexOf("// IPC: receives a command from React to run an 
 assert.ok(start !== -1 && end > start, "runTypedCommand moved: this smoke test needs updating");
 
 const runTypedCommand = new Function(
-  "os", "fs", "spawn", "launchOk", "launchFailed", "diagLog", "Buffer", "process",
+  "os", "fs", "spawn", "launchOk", "launchFailed", "diagLog", "Buffer", "process", "linuxDesktop",
   `${mainSource.slice(start, end)}\nreturn runTypedCommand;`,
 )(
   os, fs, spawn,
   (method) => ({ ok: true, method }),
   (error, details) => ({ ok: false, error, details }),
   () => {},
-  Buffer, process,
+  Buffer, process, linuxDesktop,
 );
 
-if (process.platform !== "win32") {
-  console.log("command-shortcut-smoke: ok (source checks only, not on Windows)");
+if (process.platform === "linux") {
+  await linuxChecks();
+  console.log("command-shortcut-smoke: ok (hidden, terminal, failures, Flatpak/Snap, editors)");
   process.exit(0);
+}
+if (process.platform !== "win32") {
+  console.log("command-shortcut-smoke: ok (source checks only)");
+  process.exit(0);
+}
+
+/** Real processes in a scratch home, with a stand-in terminal that runs what it is handed. */
+async function linuxChecks() {
+  const scratch = mkdtempSync(join(os.tmpdir(), "rovyl command-"));
+  const saved = { ...process.env };
+  const written = async (file) => {
+    for (let i = 0; i < 60; i += 1) {
+      if (existsSync(file) && readFileSync(file, "utf8").endsWith("\n")) return readFileSync(file, "utf8").trim();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    assert.fail(`${file} was never written`);
+  };
+  try {
+    const bin = join(scratch, "bin");
+    fs.mkdirSync(bin);
+    process.env.SHELL = "/bin/sh";
+    const hidden = { commandWindow: "hidden", workingDirectory: scratch };
+
+    let result = await runTypedCommand(`printf '%s\\n' "a & b's|$PWD" > hidden.txt`, hidden);
+    assert.equal(result.ok, true, result.error);
+    assert.equal(await written(join(scratch, "hidden.txt")), `a & b's|${scratch}`, "quotes and folder survive");
+    result = await runTypedCommand("rovyl-no-such-program-123", hidden);
+    assert.equal(result.ok, false, "a command that does not exist is reported");
+    result = await runTypedCommand("true", { ...hidden, workingDirectory: join(scratch, "gone") });
+    assert.equal(result.ok, false, "a missing folder is reported");
+
+    process.env.PATH = bin;
+    assert.equal(linuxDesktop.detectTerminal(), null);
+    result = await runTypedCommand("true", { workingDirectory: scratch });
+    assert.equal(result.ok, false, "no terminal installed is reported, not swallowed");
+    /** Drops `--workdir DIR -e`, then runs the rest like konsole would. */
+    fs.writeFileSync(join(bin, "konsole"), '#!/bin/sh\nshift 3\nexec "$@" </dev/null\n', { mode: 0o755 });
+    process.env.PATH = `${bin}:${saved.PATH}`;
+    process.env.TERMINAL = "konsole";
+    result = await runTypedCommand(`printf '%s\\n' "it's $PWD" > open.txt`, { workingDirectory: scratch });
+    assert.equal(result.ok, true, result.error);
+    assert.equal(await written(join(scratch, "open.txt")), `it's ${scratch}`, "the terminal runs the line as typed");
+
+    process.env.XDG_DATA_HOME = join(scratch, "data");
+    process.env.XDG_DATA_DIRS = "/usr/share";
+    const flatpakApps = join(scratch, "data/flatpak/exports/share/applications");
+    fs.mkdirSync(flatpakApps, { recursive: true });
+    fs.writeFileSync(join(flatpakApps, "org.test.Editor.desktop"),
+      "[Desktop Entry]\nType=Application\nName=Test Editor\nExec=/usr/bin/flatpak run --file-forwarding org.test.Editor --pct=5%% @@u %U @@\n");
+    assert.ok(linuxDesktop.listDesktopApps().some((entry) => /Test Editor/.test(JSON.stringify(entry))), "Flatpak apps are listed");
+    assert.equal(linuxDesktop.desktopExec("desktop:org.test.Editor"), "/usr/bin/flatpak run --file-forwarding org.test.Editor --pct=5%");
+
+    for (const value of ["/a b/c", "/it's/$HOME/`x`", 'q"q']) {
+      const echoed = execFileSync("/bin/sh", ["-c", `printf %s ${linuxDesktop.quoteShellArg(value)}`]).toString();
+      assert.equal(echoed, value, "a quoted path reaches the program unchanged");
+    }
+  } finally {
+    process.env = saved;
+    rmSync(scratch, { recursive: true, force: true });
+  }
 }
 
 const scratch = mkdtempSync(join(os.tmpdir(), "rovyl-command-smoke-"));

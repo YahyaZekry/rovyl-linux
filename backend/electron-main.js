@@ -54,9 +54,11 @@ try {
 const path = require("path");
 const { exec, spawn, execFile, execFileSync } = require("child_process");
 const os = require("os");
+const { fileURLToPath } = require("url");
 const fs = require("fs");
 const win32Launch = require("./win32-launch");
 const linuxDesktop = require("./linux-desktop.cjs");
+const mainI18n = require("./i18n.cjs");
 const { buildTrayMenuTemplate } = require("./tray-menu.cjs");
 const { normalizeFullPersistenceBlob } = require("./persistence-normalize.cjs");
 const { detectGameExecutable } = require("./game-detection.cjs");
@@ -64,7 +66,7 @@ const { parseForegroundSnapshot, createLineSplitter } = require("./foreground-sn
 const { isPhysicalRectFullscreen } = require("./fullscreen-bounds.cjs");
 const { fullBleedBounds } = require("./full-bleed-bounds.cjs");
 const { titleFromHtmlBuffer } = require("./page-title.cjs");
-const { decidePendingUpdate } = require("./pending-update.cjs");
+const { decidePendingUpdate, isNewerVersion } = require("./pending-update.cjs");
 const { createSystemStatusService } = require("./system-status.cjs");
 const { inspectDroppedPath } = require("./drop-inspect.cjs");
 const crypto = require("crypto");
@@ -553,7 +555,7 @@ function ideIdentityTokens(appName, appCommand) {
     if (alias && !tokens.includes(alias)) tokens.push(alias);
   };
 
-  const command = String(appCommand || "").trim().replace(/^"|"$/g, "");
+  const command = String(appCommand || "").trim().replace(/^"|"$/g, "").replace(/^desktop:/, "");
   const segments = command.split(/[\\/]/).filter(Boolean);
   const executable = segments[segments.length - 1] || "";
 
@@ -576,6 +578,7 @@ function ideIdentityTokens(appName, appCommand) {
 
 /** Directories where apps of this family keep the profile. */
 function ideProfileSearchRoots() {
+  if (process.platform === "linux") return linuxDesktop.configRoots();
   return [process.env.APPDATA, process.env.LOCALAPPDATA].filter(Boolean);
 }
 
@@ -1049,63 +1052,24 @@ const showUpdateSplash = ({ version, installerPath, installerPid }) => {
  */
 let pendingUpdateInstallStarted = false;
 
-/** `true` when an installer now owns the machine and this process is on its way out. */
-const installPendingUpdateAndExit = () => {
-  if (!isPackagedBuild || process.platform !== "win32" || isStoreBuild()) return false;
+/**
+ * Set when this launch is the reopen after an update the user started from the tray (or the
+ * wheel): the new version signs back in to the tray instead of putting Settings on screen.
+ */
+let reopenedIntoTray = false;
 
-  const pending = readPendingUpdate();
-  if (!pending) return false;
-
-  const decision = decidePendingUpdate({
-    pending,
-    currentVersion: app.getVersion(),
-    installerExists: () => fs.existsSync(pending.installerPath),
-    installerRunning: () => isInstallerRunning(pending.installerPath),
-  });
-
-  if (decision.action === "clear") {
-    clearPendingUpdate();
-    return false;
-  }
-  if (decision.action === "give-up") {
-    diagLog(
-      `[Update] ${pending.version} did not install (${decision.reason}) — starting on ${app.getVersion()}`,
-    );
-    writePendingUpdate({ ...pending, gaveUp: true });
-    return false;
-  }
-  if (decision.action !== "install") {
-    diagLog(`[Update] Not installing before startup: ${decision.reason}`);
-    return false;
-  }
-
-  writePendingUpdate({
-    ...pending,
-    attempts: (Number(pending.attempts) || 0) + 1,
-    lastAttemptAt: Date.now(),
-  });
-
-  /**
-   * `--updated` tells the NSIS script this is an update and not a first install, `/S` keeps it
-   * silent, and `--force-run` is the part the quit-time install was missing: it opens Rovyl again
-   * once the files are replaced.
-   */
+/**
+ * Hand the machine to the silent installer, with the splash on screen while it works.
+ *
+ * `--updated` tells the NSIS script this is an update and not a first install, `/S` keeps it
+ * silent — without it the assisted installer walks the user through the whole first-install
+ * wizard again — and `--force-run` opens Rovyl once the files are replaced.
+ *
+ * `onStarted` runs once the installer really exists (that is when the caller should exit);
+ * `onFailed` when nothing could be started. Returns `false` if even the spawn call threw.
+ */
+const startPendingInstaller = (pending, { onStarted, onFailed }) => {
   const installerArgs = ["--updated", "/S", "--force-run"];
-  /** Nothing was started: give the launch back to the app. */
-  const abortInstall = () => {
-    pendingUpdateInstallStarted = false;
-    if (app.isReady()) {
-      app.relaunch();
-      app.exit(0);
-    }
-  };
-  const exitForInstaller = () => {
-    try {
-      app.exit(0);
-    } catch (e) {
-      process.exit(0);
-    }
-  };
 
   let child;
   try {
@@ -1125,7 +1089,7 @@ const installPendingUpdateAndExit = () => {
       installerPath: pending.installerPath,
       installerPid: child.pid,
     });
-    exitForInstaller();
+    onStarted();
   });
   child.once("error", (error) => {
     diagLog(`[Update] Installer spawn failed (${error.code || "?"}): ${error.message}`);
@@ -1142,21 +1106,92 @@ const installPendingUpdateAndExit = () => {
         }).unref();
         /** No pid worth passing — elevate.exe is not the installer. The splash watches the name. */
         showUpdateSplash({ version: pending.version, installerPath: pending.installerPath });
-        exitForInstaller();
+        onStarted();
       } catch (e) {
         diagLog(`[Update] elevate.exe failed too: ${e.message}`);
-        abortInstall();
+        onFailed();
       }
       return;
     }
     /**
      * Nothing is installing, so exiting now would reproduce the bug this whole path exists to fix:
-     * a click that opens nothing. Start the app instead — `whenReady` has not resolved yet at this
-     * point, and if it somehow has, only a restart can still build a window.
+     * a click that opens nothing. The caller decides how to stay alive instead.
      */
-    abortInstall();
+    onFailed();
   });
   child.unref();
+  return true;
+};
+
+/** `true` when an installer now owns the machine and this process is on its way out. */
+const installPendingUpdateAndExit = () => {
+  if (!isPackagedBuild || process.platform !== "win32" || isStoreBuild()) return false;
+
+  let pending = readPendingUpdate();
+  if (!pending) return false;
+
+  const decision = decidePendingUpdate({
+    pending,
+    currentVersion: app.getVersion(),
+    installerExists: () => fs.existsSync(pending.installerPath),
+    installerRunning: () => isInstallerRunning(pending.installerPath),
+  });
+
+  if (decision.action === "clear") {
+    /**
+     * The first launch of the version the note asked for — the installer's `--force-run`. Where
+     * the update was started from decides where it comes back: the tray menu or the wheel put it
+     * back in the tray, the Settings window puts it back on screen.
+     */
+    if (!isNewerVersion(pending.version, app.getVersion()) && pending.reopen === "tray") {
+      reopenedIntoTray = true;
+    }
+    clearPendingUpdate();
+    return false;
+  }
+  if (decision.action === "give-up") {
+    diagLog(
+      `[Update] ${pending.version} did not install (${decision.reason}) — starting on ${app.getVersion()}`,
+    );
+    writePendingUpdate({ ...pending, gaveUp: true });
+    return false;
+  }
+  if (decision.action !== "install") {
+    diagLog(`[Update] Not installing before startup: ${decision.reason}`);
+    return false;
+  }
+
+  /**
+   * This launch is what the reopened app stands in for: a login start goes back to the tray, a
+   * click on the icon was asking for the window.
+   */
+  pending = {
+    ...pending,
+    attempts: (Number(pending.attempts) || 0) + 1,
+    lastAttemptAt: Date.now(),
+    reopen: startedAtLogin ? "tray" : "window",
+  };
+  writePendingUpdate(pending);
+
+  /** Nothing was started: give the launch back to the app. */
+  const abortInstall = () => {
+    pendingUpdateInstallStarted = false;
+    if (app.isReady()) {
+      app.relaunch();
+      app.exit(0);
+    }
+  };
+  const exitForInstaller = () => {
+    try {
+      app.exit(0);
+    } catch (e) {
+      process.exit(0);
+    }
+  };
+
+  if (!startPendingInstaller(pending, { onStarted: exitForInstaller, onFailed: abortInstall })) {
+    return false;
+  }
 
   diagLog(`[Update] Installing ${pending.version} before startup`);
   pendingUpdateInstallStarted = true;
@@ -1338,6 +1373,8 @@ let mouseTriggerRecordingPaused = false;
 const mouseTriggerResumeGuards = new WeakSet();
 let triggerRadialShortcut = () => {};
 let releaseRadialShortcut = () => {};
+/** The helper saw the keyboard shortcut let go. Set by the shortcut owner. */
+let releaseHeldShortcut = () => {};
 let onNativeRecordMouse = null;
 let lastRecordedKeyboardModifiers = {
   CTRL: false,
@@ -1914,33 +1951,108 @@ function syncOverlayParkedForSettings(settingsWindow) {
   applyOverlayIdleBounds();
 }
 
-/** Back to an invisible, click-through box on the desktop. */
+/**
+ * How long main waits for the overlay renderer to say it has painted the wheel away before it puts
+ * the idle box back on the desktop regardless.
+ *
+ * Generous on purpose: the wait only matters in the case the park exists for — a launch that has
+ * just put five or six processes on the CPU — and nothing is on screen while it runs.
+ */
+const OVERLAY_CLEAR_RESTORE_MS = 4000;
+let overlayClearPending = false;
+let overlayClearTimer = null;
+
+/**
+ * Take the wheel off the screen with the WINDOW, and let the renderer catch up afterwards.
+ *
+ * The idle box is centred on the same point the wheel is drawn around, so returning to it hides
+ * nothing — until this, the wheel left the screen only when the renderer painted an empty frame.
+ * That paint is the first thing to go when the machine is busy, and a launch is precisely when it
+ * is: measured against a .bat that starts six processes, a fully drawn wheel was still on screen a
+ * second after main had logged the close, and a macro that keeps the machine busy keeps it there
+ * for as long as it runs. Nothing downstream of the click should be able to hold the wheel up.
+ *
+ * Parking the HWND off the desktop is a window-manager move, so it lands whether or not the
+ * renderer ever gets a frame in. It is NOT a `hide()`: a hidden window has no compositor surface,
+ * and the opening handshake needs one to paint its zero-alpha frame into.
+ */
+function parkOverlayUntilCleared(anchorScreenPoint) {
+  const win = overlayWindow;
+  if (!win || win.isDestroyed()) return;
+  const side = smallModeBounds(radialTargetDisplay(anchorScreenPoint).bounds).width;
+  try {
+    win.setBounds(overlayParkedBounds(side));
+  } catch (e) {
+    /* ignore */
+  }
+  overlayClearPending = true;
+  if (overlayClearTimer) clearTimeout(overlayClearTimer);
+  overlayClearTimer = setTimeout(
+    () => restoreOverlayAfterClear(anchorScreenPoint),
+    OVERLAY_CLEAR_RESTORE_MS,
+  );
+  overlayClearTimer.unref?.();
+}
+
+/**
+ * The overlay is empty again (the renderer said so, or it ran out of time): idle geometry is safe.
+ *
+ * Throttling is switched on here rather than at the close, because it is what would stop the
+ * renderer producing the very frame this is waiting for.
+ */
+function restoreOverlayAfterClear(anchorScreenPoint) {
+  if (!overlayClearPending) return;
+  overlayClearPending = false;
+  if (overlayClearTimer) {
+    clearTimeout(overlayClearTimer);
+    overlayClearTimer = null;
+  }
+  /** A new gesture already owns the bounds: the open set them itself. */
+  if (radialOpen) return;
+  applyOverlayIdleBounds(anchorScreenPoint);
+  try {
+    overlayWindow?.webContents?.setBackgroundThrottling(true);
+  } catch (e) {
+    /* ignore */
+  }
+}
+
+/** An open claims the bounds: whatever the last close is still waiting for no longer applies. */
+function cancelOverlayClearRestore() {
+  overlayClearPending = false;
+  if (overlayClearTimer) {
+    clearTimeout(overlayClearTimer);
+    overlayClearTimer = null;
+  }
+}
+
+/** Back to an invisible, click-through box on the desktop — parked until the wheel is painted away. */
 function collapseOverlayToIdle(anchorScreenPoint) {
   const wasOpen = radialOpen;
   radialOpen = false;
+  /** Before every early return: a missed UNBLOCK is a dead mouse. */
   clearRadialMouseBlocking();
   releaseRadialCursor();
   /** Nobody is reading the dock with no wheel on screen: the poll stops until the next open. */
   systemStatus.setWatching(false);
   if (!overlayWindow || overlayWindow.isDestroyed()) return;
-  /** The block MUST die here: upstream's close never knew about it, and a missed UNBLOCK is a
-   * dead mouse. This is the only path the wheel takes back to idle. */
-  clearRadialMouseBlocking();
   try {
     overlayWindow.setIgnoreMouseEvents(true);
-    applyOverlayIdleBounds(anchorScreenPoint);
+    if (isWaylandNative) applyOverlayIdleBounds(anchorScreenPoint);
     overlayWindow.setAlwaysOnTop(true, "screen-saver", 1);
     /**
      * Wayland ignores `setIgnoreMouseEvents` — a visible idle overlay would be an invisible
      * input shield over the desktop, and would also keep a taskbar entry (no skip-taskbar
-     * protocol there). Hidden windows have neither problem; the open path shows it again.
+     * protocol there). Hiding also takes the wheel off the screen at once, whatever the renderer
+     * is doing, so the off-screen park is only for X11 — Wayland ignores window positions anyway.
      */
     if (isWaylandNative) {
       if (overlayWindow.isVisible()) overlayWindow.hide();
+      overlayWindow.webContents.setBackgroundThrottling(true);
     } else {
+      parkOverlayUntilCleared(anchorScreenPoint);
       if (!overlayWindow.isVisible()) overlayWindow.showInactive();
     }
-    overlayWindow.webContents.setBackgroundThrottling(true);
   } catch (e) {
     /* ignore */
   }
@@ -2134,6 +2246,7 @@ function showMenuAtCursor(source = "shortcut", canOpen) {
   void ensureOverlayWindow().then(async (win) => {
     if (!win || win.isDestroyed()) return;
     cancelIdleMemoryCleanup();
+    cancelOverlayClearRestore();
     const radialOpenStartedAt = Date.now();
     /** Wayland: the only cursor source is the helper's tracked position. */
     if (isWaylandNative && (radialOpensAtCursor || radialFollowsCursorMonitor)) {
@@ -2785,6 +2898,8 @@ function ensureRadialMouseBlocker() {
         } catch (e) {
           diagLog(`[RadialBlocker] hotkey: ${e.message}`);
         }
+      } else if (line === "HOTKEY_RELEASED") {
+        releaseHeldShortcut();
       } else if (line === "SHORTCUT_DOWN") {
         try {
           triggerRadialShortcut();
@@ -2930,46 +3045,6 @@ function queryWaylandCursor() {
   });
   waylandCursorWaiters = query.finally(() => { waylandCursorWaiters = null; });
   return waylandCursorWaiters;
-}
-
-/**
- * Resolves once no mouse button is held — or after `timeoutMs`, whichever comes first.
- *
- * For whoever is about to take the foreground out from under a click that is still in progress.
- * Windows hands the notification area's right-click to us on the button DOWN, and Electron pops
- * the tray menu right there, which deactivates the taskbar mid-click; explorer then never gets to
- * finish its own click, and the release falls through to `Shell_TrayWnd` as a WM_CONTEXTMENU — the
- * taskbar's own menu, on top of ours. Waiting out the press costs ~20ms and the whole race with it.
- *
- * Deliberately does NOT start the helper: with no helper this resolves at once and the behaviour
- * is exactly what it was before, rather than a tray menu that will not open.
- */
-function waitForMouseButtonsUp(timeoutMs = 400) {
-  if (process.platform !== "win32") return Promise.resolve();
-  if (!radialMouseBlocker || !radialMouseBlockerReady || !radialMouseBlocker.stdin?.writable) {
-    return Promise.resolve();
-  }
-  return new Promise((resolve) => {
-    let timer = null;
-    const finish = () => {
-      if (timer) {
-        clearTimeout(timer);
-        timer = null;
-      }
-      resolve();
-    };
-    mouseButtonsUpWaiters.push(finish);
-    /** The helper answers at its own deadline too; this only covers a helper that has gone quiet. */
-    timer = setTimeout(finish, timeoutMs + 100);
-    timer.unref?.();
-    try {
-      /** Straight to stdin: `writeRadialMouseBlocker`'s one pending slot belongs to BLOCK/TRIGGER. */
-      radialMouseBlocker.stdin.write(`BUTTONS_UP ${timeoutMs}\n`);
-    } catch (e) {
-      diagLog(`[RadialBlocker] buttons-up failed: ${e.message}`);
-      finish();
-    }
-  });
 }
 
 function setRadialMouseBlocking(bounds, monitorBounds) {
@@ -3454,6 +3529,8 @@ function openSettingsFromMainProcess() {
  * (and the tests) that have no `screen`.
  */
 function screenRectToDip(rect) {
+  /** KWin and Electron both speak logical pixels on Wayland: there is nothing to convert. */
+  if (isWaylandNative) return rect;
   if (typeof screen.screenToDipRect !== "function") return null;
   return screen.screenToDipRect(null, rect);
 }
@@ -4063,6 +4140,8 @@ app.whenReady().then(async () => {
   // 1. Initialize Settings Management First (to avoid race conditions with renderer)
   const settingsPath = path.join(app.getPath("userData"), "settings.json");
   let currentSettings = {
+    /** Not a behaviour, but the tray and the native dialogs are drawn here and have to speak it. */
+    language: "en",
     globalShortcut: "Alt+Z",
     shortcutTriggerMode: "toggle",
     enableKeyboardTrigger: true,
@@ -4176,6 +4255,8 @@ app.whenReady().then(async () => {
       const stored = JSON.parse(data);
       if (!stored || typeof stored !== "object") return;
       currentSettings = { ...currentSettings, ...stored };
+      /** Before the tray is built, and before the config read that usually supersedes it. */
+      currentSettings.language = mainI18n.setLanguage(currentSettings.language);
       /**
        * "Start with Windows" is on by default, but only for installs that begin that way. A
        * settings file written before the default changed belongs to somebody who has been using
@@ -4233,6 +4314,17 @@ app.whenReady().then(async () => {
     if (typeof ui.openAtLogin === "boolean") {
       currentSettings.openAtLogin = ui.openAtLogin;
     }
+    /**
+     * The one line that makes the tray and the dialogs follow the app.
+     *
+     * It covers both arrival paths because both already funnel through here: the cold start reads
+     * `config-v2.json` and calls this before the tray exists, and every save calls it again. There
+     * is nothing else to wire — `popUpTrayMenu` rebuilds the menu on each right-click, so the next
+     * one is already in the new language.
+     */
+    if (typeof ui.language === "string") {
+      currentSettings.language = mainI18n.setLanguage(ui.language);
+    }
     if (Array.isArray(ui.workspaces)) {
       currentSettings.workspaces = ui.workspaces;
     }
@@ -4254,12 +4346,14 @@ app.whenReady().then(async () => {
         globalShortcut: currentSettings.globalShortcut || "Alt+Z",
         enableKeyboardTrigger: currentSettings.enableKeyboardTrigger !== false,
         enableMouseTrigger: currentSettings.enableMouseTrigger !== false,
-    middleClickOpensMenu: true,
+        middleClickOpensMenu: currentSettings.middleClickOpensMenu !== false,
         mouseTriggerMode:
           currentSettings.mouseTriggerMode === "hold" ? "hold" : "click",
         mouseTriggerButton:
           normalizeMouseTrigger(currentSettings.mouseTriggerButton) || DEFAULT_MOUSE_TRIGGER,
         openAtLogin: !!currentSettings.openAtLogin,
+        /** So the tray still speaks the right language if config-v2.json is ever quarantined. */
+        language: currentSettings.language || "en",
       };
       fs.writeFileSync(settingsPath, JSON.stringify(slim, null, 2));
     } catch (e) {
@@ -4372,7 +4466,6 @@ app.whenReady().then(async () => {
       currentSettings.shortcutTriggerMode === "hold" ? "hold" : "toggle",
     mouseTriggerButton:
       normalizeMouseTrigger(currentSettings.mouseTriggerButton) || DEFAULT_MOUSE_TRIGGER,
-    performanceMode: false,
   };
 
   /** A live threshold/mode change re-arms the capture without tearing the hook down.
@@ -4389,9 +4482,6 @@ app.whenReady().then(async () => {
     const cp = path.join(app.getPath("userData"), "config-v2.json");
     if (fs.existsSync(cp)) {
       const fc = JSON.parse(fs.readFileSync(cp, "utf-8"));
-      if (typeof fc.performanceMode === "boolean") {
-        cachedRadialFlags.performanceMode = fc.performanceMode;
-      }
       if (typeof fc.enableMouseTrigger === "boolean") {
         cachedRadialFlags.enableMouseTrigger = fc.enableMouseTrigger;
       }
@@ -4424,9 +4514,6 @@ app.whenReady().then(async () => {
       if (ui) {
         // Authoritative UI state lives in config-v2.json — win over stale settings.json (fixes shortcut/sync races).
         applyUiConfigToCurrentSettings(ui);
-        if (typeof ui.performanceMode === "boolean") {
-          cachedRadialFlags.performanceMode = ui.performanceMode;
-        }
         if (typeof ui.enableMouseTrigger === "boolean") {
           cachedRadialFlags.enableMouseTrigger = ui.enableMouseTrigger;
         }
@@ -4671,9 +4758,6 @@ app.whenReady().then(async () => {
 
   const applyPersistedFullConfigSideEffects = (payload) => {
     if (!payload || typeof payload !== "object") return;
-    if (typeof payload.performanceMode === "boolean") {
-      cachedRadialFlags.performanceMode = payload.performanceMode;
-    }
     if (typeof payload.enableMouseTrigger === "boolean") {
       cachedRadialFlags.enableMouseTrigger = payload.enableMouseTrigger;
     }
@@ -4692,9 +4776,6 @@ app.whenReady().then(async () => {
       saveSettings({});
       if (typeof ui.openAtLogin === "boolean") {
         syncLoginItemSettings(ui.openAtLogin);
-      }
-      if (typeof ui.performanceMode === "boolean") {
-        cachedRadialFlags.performanceMode = ui.performanceMode;
       }
       if (typeof ui.enableMouseTrigger === "boolean") {
         cachedRadialFlags.enableMouseTrigger = ui.enableMouseTrigger;
@@ -4973,9 +5054,9 @@ app.whenReady().then(async () => {
 
   ipcMain.handle("export-config", async () => {
     try {
-      if (!mainWindow || mainWindow.isDestroyed()) return { success: false, error: "Window is unavailable" };
+      if (!mainWindow || mainWindow.isDestroyed()) return { success: false, error: mainI18n.t("windowUnavailable") };
       const result = await dialog.showSaveDialog(mainWindow, {
-        title: "Export Rovyl Backup",
+        title: mainI18n.t("dialogExportTitle"),
         defaultPath: path.join(app.getPath("downloads"), "rovyl-backup.json"),
         filters: [{ name: "JSON", extensions: ["json"] }],
       });
@@ -5043,9 +5124,9 @@ app.whenReady().then(async () => {
 
   ipcMain.handle("import-config", async () => {
     try {
-      if (!mainWindow || mainWindow.isDestroyed()) return { success: false, error: "Window is unavailable" };
+      if (!mainWindow || mainWindow.isDestroyed()) return { success: false, error: mainI18n.t("windowUnavailable") };
       const result = await dialog.showOpenDialog(mainWindow, {
-        title: "Import Rovyl Backup",
+        title: mainI18n.t("dialogImportTitle"),
         filters: [{ name: "JSON", extensions: ["json"] }],
         properties: ["openFile"],
       });
@@ -5055,7 +5136,7 @@ app.whenReady().then(async () => {
       const data = JSON.parse(fs.readFileSync(result.filePaths[0], "utf-8"));
       
       if (!data.config && !data.settings) {
-        throw new Error("Invalid backup file: no configuration data found.");
+        throw new Error(mainI18n.t("backupNoConfig"));
       }
 
       const configPath = path.join(app.getPath("userData"), "config-v2.json");
@@ -5071,7 +5152,7 @@ app.whenReady().then(async () => {
          */
         const normalized = normalizeFullPersistenceBlob(data.config);
         if (!normalized) {
-          throw new Error("Invalid backup file: workspace structure is missing or empty.");
+          throw new Error(mainI18n.t("backupNoWorkspaces"));
         }
         // Make sure the workspaces mirror exists at the root level (the normalizer's fallback)
         if (!Array.isArray(normalized.workspaces) && Array.isArray(normalized.config?.workspaces)) {
@@ -5253,7 +5334,33 @@ app.whenReady().then(async () => {
         return [];
       }
       
+      /** A desktop entry takes no folder argument; the command line behind it does. */
+      const linuxEditor = process.platform === "linux" && lowerCommand.startsWith(linuxDesktop.APPS_SCHEME)
+        ? linuxDesktop.desktopExec(appCommand.trim())
+        : String(appCommand || "").trim();
+
       const recents = workspaceUris.map(uri => {
+        if (process.platform === "linux") {
+          /** Remote, SSH and container folders are not on this disk, and only their editor can open them. */
+          if (!uri.startsWith("file://")) return null;
+          const target = fileURLToPath(uri);
+          let workingDirectory = target;
+          try {
+            if (!fs.statSync(target).isDirectory()) workingDirectory = path.dirname(target);
+          } catch (e) {
+            return null;
+          }
+          return {
+            id: `recent-${uri}`,
+            label: path.basename(target),
+            iconName: "Folder",
+            iconSource: "lucide",
+            command: `${linuxEditor} ${linuxDesktop.quoteShellArg(target)}`,
+            commandType: "app",
+            description: target,
+            workingDirectory,
+          };
+        }
         // Convert file:///c%3A/path to C:\path
         let decoded = decodeURIComponent(uri.replace("file:///", ""));
         if (process.platform === 'win32') {
@@ -5336,7 +5443,7 @@ app.whenReady().then(async () => {
         };
       });
 
-      return recents.filter(r => r.label && r.label !== ".").slice(0, 6); // Top 6 MRU
+      return recents.filter(r => r && r.label && r.label !== ".").slice(0, 6); // Top 6 MRU
     } catch (e) {
       diagLog(`Error fetching app recents for ${appName}: ${e.message}`);
       return [];
@@ -5516,51 +5623,171 @@ app.whenReady().then(async () => {
     refreshTrayMenu();
   };
 
-  const buildTrayMenu = () =>
-    Menu.buildFromTemplate(
-      buildTrayMenuTemplate({
-        workspaces: Array.isArray(currentSettings.workspaces) ? currentSettings.workspaces : [],
-        activeWorkspaceIndex: Number.isInteger(currentSettings.activeWorkspaceIndex)
-          ? currentSettings.activeWorkspaceIndex
-          : 0,
-        pausedUntil: triggersPausedUntil,
-        now: Date.now(),
-        version: app.getVersion(),
-        /** The Store owns updates for an MSIX build, and an unpackaged one has no updater at all. */
-        canCheckUpdates: buildChannel() === "direct",
-        /**
-         * The tray reads the same state machine the Settings row does. With an installer already
-         * on disk the item is the restart, not another check — offering "Check for updates" there
-         * only invites a second download of what is already downloaded.
-         */
-        updateState: lastKnownUpdate.state,
-        updateVersion: lastKnownUpdate.version,
-        icons: {
-          brand: menuIcon("tray-brand"),
-          wheel: menuIcon("tray-wheel"),
-          spaces: menuIcon("tray-spaces"),
-          pause: menuIcon("tray-pause"),
-          settings: menuIcon("tray-settings"),
-          update: menuIcon("tray-update"),
-          power: menuIcon("tray-power"),
-        },
-        actions: {
-          openWheel: () => { void openWheelFromTray(); },
-          switchWorkspace: (index) => { void switchWorkspaceFromTray(index); },
-          setPause: setTriggerPause,
-          openSettings: () => { void openSettingsFromTray(); },
-          checkForUpdates: () => { void runUpdateCheck(); },
-          installUpdate: () => installUpdateNow(),
-          quit: () => app.quit(),
-        },
-      }),
-    );
+  /**
+   * The menu on screen right now and the point it was opened at, or null once it is gone. Set
+   * BEFORE each popup, so the old menu's `menu-will-close` — which Electron may fire during the next
+   * popup or after it — finds a different menu here and knows it is not the user walking away.
+   */
+  let openTrayMenu = null;
+  /** The answer to a check the menu asked for (`current` | `error`), held on the row for a moment. */
+  let trayUpdateNotice = null;
+  let trayUpdateNoticeTimer = null;
+  const TRAY_UPDATE_NOTICE_MS = 2000;
+  /**
+   * `update-not-available` and the check's own promise land a tick apart; one repaint for both, not
+   * a menu that blinks "Checking…" back up between them.
+   */
+  const TRAY_REPAINT_COALESCE_MS = 40;
+  let trayRepaintTimer = null;
+
+  /** Any row the user presses closes the menu, so from that moment there is nothing to repaint. */
+  const fromMenu = (action) => (...args) => {
+    openTrayMenu = null;
+    return action(...args);
+  };
+
+  const buildTrayMenuTemplateNow = (anchor) =>
+    buildTrayMenuTemplate({
+      workspaces: Array.isArray(currentSettings.workspaces) ? currentSettings.workspaces : [],
+      activeWorkspaceIndex: Number.isInteger(currentSettings.activeWorkspaceIndex)
+        ? currentSettings.activeWorkspaceIndex
+        : 0,
+      pausedUntil: triggersPausedUntil,
+      now: Date.now(),
+      version: app.getVersion(),
+      /** The Store owns updates for an MSIX build, and an unpackaged one has no updater at all. */
+      canCheckUpdates: buildChannel() === "direct",
+      /**
+       * The tray reads the same state machine the Settings row does. With an installer already
+       * on disk the item is the restart, not another check — offering "Check for updates" there
+       * only invites a second download of what is already downloaded.
+       *
+       * `checking` is read off the request itself, not the updater's event: the menu reopens in
+       * the same instant the check starts, before electron-updater has said anything.
+       */
+      updateState:
+        pendingUpdateCheck && lastKnownUpdate.state !== "ready" && lastKnownUpdate.state !== "downloading"
+          ? "checking"
+          : lastKnownUpdate.state,
+      updateVersion: lastKnownUpdate.version,
+      updateNotice: trayUpdateNotice,
+      icons: {
+        brand: menuIcon("tray-brand"),
+        wheel: menuIcon("tray-wheel"),
+        spaces: menuIcon("tray-spaces"),
+        pause: menuIcon("tray-pause"),
+        settings: menuIcon("tray-settings"),
+        update: menuIcon("tray-update"),
+        power: menuIcon("tray-power"),
+      },
+      /** The tray follows `config.language`; without this it stays on its English default. */
+      t: mainI18n.t,
+      actions: {
+        openWheel: fromMenu(() => { void openWheelFromTray(); }),
+        switchWorkspace: fromMenu((index) => { void switchWorkspaceFromTray(index); }),
+        setPause: fromMenu(setTriggerPause),
+        openSettings: fromMenu(() => { void openSettingsFromTray(); }),
+        checkForUpdates: fromMenu(() => checkForUpdatesFromTray(anchor)),
+        installUpdate: fromMenu(() => installUpdateNow("tray")),
+        quit: fromMenu(() => app.quit()),
+      },
+    });
+
+  /** The top-level rows as one string: equal means reopening the menu would show the same thing. */
+  const trayMenuSignature = (template) => template.map((item) => item.label ?? "---").join("|");
 
   /**
    * The live menu, kept in a variable for exactly as long as it is on screen: Electron holds the
    * model behind a weak pointer, and a menu collected while the user is reading it is a crash.
    */
   let trayMenu = null;
+
+  /**
+   * Linux: the desktop shell owns the tray menu over D-Bus, so it stays attached and is rebuilt on
+   * every state change. Unchanged rows are not re-sent — some shells close an open menu when the
+   * layout is replaced.
+   */
+  let attachedTrayMenuSignature = null;
+  const attachTrayMenu = () => {
+    if (!tray || tray.isDestroyed() || isAppQuitting) return;
+    const template = buildTrayMenuTemplateNow(null);
+    const signature = JSON.stringify(template);
+    if (signature === attachedTrayMenuSignature) return;
+    attachedTrayMenuSignature = signature;
+    trayMenu = Menu.buildFromTemplate(template);
+    tray.setContextMenu(trayMenu);
+  };
+
+  /**
+   * Opens the menu at `anchor`, replacing the one on screen if there is one — Electron cancels the
+   * running menu itself before it runs the next. Same point, same rows, one label different: to the
+   * eye it is the same menu changing its mind.
+   */
+  const showTrayMenuAt = (anchor) => {
+    /** StatusNotifier menus belong to the desktop shell: swap the attached one, never pop it up. */
+    if (process.platform !== "win32") return attachTrayMenu();
+    if (!tray || tray.isDestroyed() || isAppQuitting) return;
+    const template = buildTrayMenuTemplateNow(anchor);
+    const menu = Menu.buildFromTemplate(template);
+    openTrayMenu = { menu, anchor, signature: trayMenuSignature(template) };
+    menu.on("menu-will-close", () => {
+      if (openTrayMenu?.menu === menu) openTrayMenu = null;
+    });
+    trayMenu = menu;
+    tray.popUpContextMenu(menu, anchor);
+  };
+
+  /**
+   * A native menu cannot change a label while it is open, and it closes on every click. So the menu
+   * that asked for a check reopens where it was and repaints itself as the answer arrives — the
+   * only way a Win32 menu can look like it stayed open. Only while it is still on screen: once the
+   * user has closed it, nothing brings it back.
+   */
+  const repaintOpenTrayMenu = () => {
+    if (process.platform !== "win32") return attachTrayMenu();
+    if (!openTrayMenu || trayRepaintTimer) return;
+    trayRepaintTimer = setTimeout(() => {
+      trayRepaintTimer = null;
+      if (!openTrayMenu) return;
+      /** Nothing a reader could see has changed: reopening would only flicker. */
+      if (trayMenuSignature(buildTrayMenuTemplateNow(openTrayMenu.anchor)) === openTrayMenu.signature) return;
+      try {
+        showTrayMenuAt(openTrayMenu.anchor);
+      } catch (e) {
+        diagLog(`[Tray] repaint menu: ${e.message}`);
+      }
+    }, TRAY_REPAINT_COALESCE_MS);
+  };
+
+  /**
+   * Checking → (downloading → restart) or → "latest version" for a moment and back to the button,
+   * all on the same row of a menu that never seemed to close. The download and the restart arrive
+   * as updater states; only "nothing new" and "failed" need a notice, because as states they would
+   * read as the plain button again.
+   */
+  const checkForUpdatesFromTray = (anchor) => {
+    if (trayUpdateNoticeTimer) clearTimeout(trayUpdateNoticeTimer);
+    trayUpdateNoticeTimer = null;
+    trayUpdateNotice = null;
+    /** Started first, so the reopened menu already reads "Checking…". */
+    const check = runUpdateCheck();
+    try {
+      showTrayMenuAt(anchor);
+    } catch (e) {
+      diagLog(`[Tray] reopen menu: ${e.message}`);
+    }
+    void check.then((result) => {
+      const notice = result?.state === "current" ? "current" : result?.ok === false ? "error" : null;
+      if (!notice) return;
+      trayUpdateNotice = notice;
+      repaintOpenTrayMenu();
+      trayUpdateNoticeTimer = setTimeout(() => {
+        trayUpdateNoticeTimer = null;
+        trayUpdateNotice = null;
+        repaintOpenTrayMenu();
+      }, TRAY_UPDATE_NOTICE_MS);
+    });
+  };
   /** One popup in flight at a time — a second right-click during the wait is the same request. */
   let trayMenuOpening = false;
 
@@ -5582,9 +5809,8 @@ app.whenReady().then(async () => {
     trayMenuOpening = true;
     try {
       await waitForMouseButtonsUp(TRAY_MENU_BUTTON_WAIT_MS);
-      if (!tray || tray.isDestroyed() || isAppQuitting) return;
-      trayMenu = buildTrayMenu();
-      tray.popUpContextMenu(trayMenu);
+      /** Pinned now, so every repaint lands where this menu did even if the pointer wanders off. */
+      showTrayMenuAt(screen.getCursorScreenPoint());
     } catch (e) {
       diagLog(`[Tray] pop up menu: ${e.message}`);
     } finally {
@@ -5593,19 +5819,14 @@ app.whenReady().then(async () => {
   };
 
   /**
-   * Only the tooltip now: the menu itself is built when it opens, so nothing about it can go stale.
-   * The call sites stay — they are the places that know the state changed.
+   * The tooltip, and the menu only if it is on screen: a closed one is built when it opens, so it
+   * cannot go stale. The call sites are the places that know the state changed.
    */
   const refreshTrayMenu = () => {
     if (!tray || tray.isDestroyed()) return;
+    repaintOpenTrayMenu();
     try {
-      tray.setToolTip(triggersArePaused() ? "Rovyl — trigger paused" : "Rovyl");
-      /**
-       * Linux StatusNotifier: the desktop shell owns the tray menu over D-Bus, and Electron's
-       * `right-click`/`click` events never fire there. The menu must be attached permanently and
-       * rebuilt on state changes — the Windows pop-up dance below never runs on this platform.
-       */
-      if (process.platform !== "win32") tray.setContextMenu(buildTrayMenu());
+      tray.setToolTip(triggersArePaused() ? mainI18n.t("trayTooltipPaused") : "Rovyl");
     } catch (e) {
       diagLog(`[Tray] refresh: ${e.message}`);
     }
@@ -5624,7 +5845,7 @@ app.whenReady().then(async () => {
 
     if (process.platform !== "win32") {
       /** Linux: attach the menu over D-Bus (see `refreshTrayMenu`). */
-      tray.setContextMenu(buildTrayMenu());
+      attachTrayMenu();
     } else {
       /**
        * No `setContextMenu`: that is what makes Electron emit `right-click` instead of popping
@@ -5684,6 +5905,12 @@ app.whenReady().then(async () => {
   let lastShortcutRegistrationSignature = null;
   let lastShortcutTriggerAt = 0;
   let shortcutHoldActive = false;
+  let shortcutPressId = 0;
+  releaseHeldShortcut = () => {
+    if (!shortcutHoldActive) return;
+    shortcutHoldActive = false;
+    sendToOverlay("shortcut-release");
+  };
   let keyboardListener = null;
 
   function ensureKeyboardListener() {
@@ -5753,6 +5980,8 @@ app.whenReady().then(async () => {
     let shortcut = currentSettings.globalShortcut || "Alt+Z";
     openRadialFromShortcutRef = (source) => void openRadialFromShortcut(source);
     const openRadialFromShortcut = async (sourceShortcut) => {
+      /** Linux: a tap can be over before the game-mode check answers, and must not leave the wheel open. */
+      const pressId = ++shortcutPressId;
       diagLog(`${sourceShortcut} shortcut triggered`);
       const isHoldMode = cachedRadialFlags.shortcutTriggerMode === "hold";
       const now = Date.now();
@@ -5772,13 +6001,19 @@ app.whenReady().then(async () => {
       }
 
       lastShortcutTriggerAt = now;
-      const allowed = await shouldOpenMenu();
-      if (!allowed) return;
-
       if (isHoldMode) {
         shortcutHoldActive = true;
-        ensureKeyboardListener();
+        if (process.platform !== "linux") ensureKeyboardListener();
+        /** Under Wayland the helper watches the keyboard already and reports the release unasked. */
+        else if (!isWaylandNative) writeRadialMouseBlocker("HOTKEY_WATCH");
       }
+
+      const allowed = await shouldOpenMenu();
+      if (!allowed) {
+        if (pressId === shortcutPressId) shortcutHoldActive = false;
+        return;
+      }
+      if (isHoldMode && process.platform === "linux" && (pressId !== shortcutPressId || !shortcutHoldActive)) return;
 
       showMenuAtCursor("shortcut");
     };
@@ -6096,11 +6331,11 @@ app.whenReady().then(async () => {
   ipcMain.handle("open-external-url", async (event, url) => {
     try {
       if (typeof url !== "string") {
-        return { ok: false, error: "Invalid URL" };
+        return { ok: false, error: mainI18n.t("invalidUrl") };
       }
       const trimmed = url.trim();
       if (!/^https?:\/\//i.test(trimmed)) {
-        return { ok: false, error: "Only http(s) URLs are allowed" };
+        return { ok: false, error: mainI18n.t("onlyHttpUrls") };
       }
       await shell.openExternal(trimmed);
       return { ok: true };
@@ -6562,7 +6797,7 @@ app.whenReady().then(async () => {
   function sendZenithAuthSuccessHtml(res) {
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
     res.end(`<!DOCTYPE html>
-<html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>Rovyl — signed in</title>
+<html lang="${mainI18n.getLanguage()}" dir="${mainI18n.getLanguage() === "ar" ? "rtl" : "ltr"}"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><title>${mainI18n.t("signedInTitle")}</title>
 <style>
   *{box-sizing:border-box}
   body{font-family:system-ui,-apple-system,Segoe UI,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#0a0a0a;color:#e8e8e8;-webkit-font-smoothing:antialiased}
@@ -6585,9 +6820,9 @@ app.whenReady().then(async () => {
     <div class="card-inner">
       <div class="strip" aria-hidden="true"></div>
       <div class="icon-wrap" aria-hidden="true"><div class="icon-in"><svg viewBox="0 0 24 24" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg></div></div>
-      <h1>Signed in to Rovyl</h1>
-      <p>This page finished linking your account. Return to the Rovyl window &mdash; it should already be signed in.</p>
-      <p class="sub">You can close this tab.</p>
+      <h1>${mainI18n.t("signedInHeading")}</h1>
+      <p>${mainI18n.t("signedInBody")}</p>
+      <p class="sub">${mainI18n.t("signedInClose")}</p>
     </div>
   </div>
 </body></html>`);
@@ -6624,7 +6859,7 @@ app.whenReady().then(async () => {
         "Google sign-in needs an OAuth client ID. Add GOOGLE_WEB_CLIENT_ID (same as the website / VITE_GOOGLE_CLIENT_ID) or GOOGLE_CLIENT_ID to .env.local in:\n\n" +
         (userDataHint || "AppData") +
         "\n\nThen restart Rovyl.";
-      dialog.showErrorBox("Rovyl — Google sign-in", msg);
+      dialog.showErrorBox(mainI18n.t("errSignInTitle"), msg);
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send("google-auth-error", {
           code: "MISSING_OAUTH_CONFIG",
@@ -6682,7 +6917,7 @@ app.whenReady().then(async () => {
             if (mainWindow && !mainWindow.isDestroyed()) {
               mainWindow.webContents.send("google-auth-error", { code: e.code || "LICENSE_DENIED", message: e.message });
             }
-            dialog.showErrorBox("Rovyl — license required", e.message);
+            dialog.showErrorBox(mainI18n.t("errLicenseTitle"), e.message);
             res.writeHead(e.code === "PURCHASE_REQUIRED" ? 403 : 400, { "Content-Type": "text/plain; charset=utf-8" });
             res.end(e.code === "PURCHASE_REQUIRED" ? "No Rovyl purchase was found for this Google account." : "Could not verify your Rovyl license.");
           });
@@ -6754,7 +6989,7 @@ app.whenReady().then(async () => {
                               sendZenithAuthSuccessHtml(res);
                             } catch (e) {
                               diagLog(`[Auth] Legacy license failed (${e.code || "LICENSE_DENIED"}): ${e.message}`);
-                              dialog.showErrorBox("Rovyl — license required", e.message);
+                              dialog.showErrorBox(mainI18n.t("errLicenseTitle"), e.message);
                               res.writeHead(403, { "Content-Type": "text/plain; charset=utf-8" });
                               res.end("No active Rovyl license was found for this account.");
                             }
@@ -6790,9 +7025,9 @@ app.whenReady().then(async () => {
       diagLog(`[Auth] HTTP server error: ${err.code || ""} ${err.message}`);
       const detail =
         err.code === "EADDRINUSE"
-          ? "Port 3892 is already in use. Close another Rovyl instance or any app using that port, then try again."
+          ? mainI18n.t("errPortInUse")
           : err.message;
-      dialog.showErrorBox("Rovyl — Google sign-in", detail);
+      dialog.showErrorBox(mainI18n.t("errSignInTitle"), detail);
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send("google-auth-error", {
           code: err.code,
@@ -7720,7 +7955,9 @@ const launchFailed = (error, details) => ({ ok: false, error, details });
  * always recognized whole.
  */
 const missingTargetFailure = (trimmedCommand, resolvedCommand, commandType) => {
-  if (process.platform !== "win32" || commandType === "url") return null;
+  if (commandType === "url") return null;
+  /** Elsewhere only a bare path can be probed: an `app` line belongs to the shell. */
+  if (process.platform !== "win32" && commandType !== "folder" && commandType !== "file") return null;
   const line = String(resolvedCommand || "").trim();
   if (!line) return null;
 
@@ -7739,7 +7976,7 @@ const missingTargetFailure = (trimmedCommand, resolvedCommand, commandType) => {
   } catch (e) {
     return null;
   }
-  if (!target || !/^[A-Za-z]:[\\/]/.test(target)) return null;
+  if (!target || !(process.platform === "win32" ? /^[A-Za-z]:[\\/]/.test(target) : path.isAbsolute(target))) return null;
 
   try {
     if (fs.existsSync(target)) return null;
@@ -7831,7 +8068,8 @@ const HIDDEN_COMMAND_WATCH_MS = 1500;
 const COMMAND_LINE_ENV = "ROVYL_COMMAND_LINE";
 
 const runTypedCommand = async (line, options = {}) => {
-  const shellKind = options?.commandShell === "cmd" ? "cmd" : "powershell";
+  const onLinux = process.platform === "linux";
+  const shellKind = onLinux ? "sh" : options?.commandShell === "cmd" ? "cmd" : "powershell";
   const hidden = options?.commandWindow === "hidden";
   const method = `command-${shellKind}`;
   const shown = line.length > 50 ? `${line.substring(0, 50)}...` : line;
@@ -7853,7 +8091,7 @@ const runTypedCommand = async (line, options = {}) => {
     let isDir = false;
     try {
       /** Same rule as `describeExecutionFailure`: a dead UNC share would freeze main on the probe. */
-      isDir = /^[A-Za-z]:[\\/]/.test(wanted) ? fs.statSync(wanted).isDirectory() : true;
+      isDir = onLinux || /^[A-Za-z]:[\\/]/.test(wanted) ? fs.statSync(wanted).isDirectory() : true;
     } catch (e) {
       isDir = false;
     }
@@ -7865,6 +8103,16 @@ const runTypedCommand = async (line, options = {}) => {
       });
     }
     cwd = wanted;
+  }
+
+  if (onLinux && !hidden) {
+    diagLog(`[Command] terminal in ${cwd}: ${line}`);
+    try {
+      await linuxDesktop.openTerminal(cwd, line);
+      return launchOk(method);
+    } catch (err) {
+      return failure(err.message, { errorCode: err.code ?? null });
+    }
   }
 
   const comspec = process.env.ComSpec || "cmd.exe";
@@ -7882,7 +8130,10 @@ const runTypedCommand = async (line, options = {}) => {
   let args;
   let verbatim = false;
   let env = process.env;
-  if (hidden && shellKind === "cmd") {
+  if (onLinux) {
+    exe = linuxDesktop.userShell();
+    args = ["-c", line];
+  } else if (hidden && shellKind === "cmd") {
     exe = comspec;
     args = ["/d", "/s", "/c", `"${line}"`];
     verbatim = true;
@@ -7915,6 +8166,8 @@ const runTypedCommand = async (line, options = {}) => {
         cwd,
         env,
         stdio: "ignore",
+        /** Its own session: a job left running must not end with Rovyl. */
+        detached: onLinux,
         windowsHide: true,
         windowsVerbatimArguments: verbatim,
       });
@@ -8394,9 +8647,16 @@ const runExecuteCommand = async (command, commandType, options = {}) => {
     
     if (finalCmds.length === 0) return;
     
+    const resolvedWd = extractTerminalWorkingDir(explicitWorkingDirectory) || extractTerminalWorkingDir(targetPath);
+    if (process.platform === "linux") {
+      for (const cmd of finalCmds) {
+        const terminal = await linuxDesktop.openTerminal(resolvedWd || os.homedir(), cmd);
+        diagLog(`  → [AutoCommands] ${terminal} in ${resolvedWd || os.homedir()}`);
+      }
+      return;
+    }
     const terminal = getPreferredTerminal();
     let workingDir = process.cwd();
-    const resolvedWd = extractTerminalWorkingDir(explicitWorkingDirectory) || extractTerminalWorkingDir(targetPath);
     if (resolvedWd) workingDir = resolvedWd;
 
     diagLog(`  → [AutoCommands] Starting execution of ${finalCmds.length} command(s) in ${workingDir}`);
@@ -8495,7 +8755,7 @@ const runExecuteCommand = async (command, commandType, options = {}) => {
         let onDisk = null;
         try {
           const target = String(resolvedCommand || "").trim().replace(/^"([\s\S]*)"$/, "$1");
-          if (/^[A-Za-z]:[\\/]/.test(target)) onDisk = fs.existsSync(target);
+          if (process.platform !== "win32" || /^[A-Za-z]:[\\/]/.test(target)) onDisk = fs.existsSync(target);
         } catch (e) {
           /* no opinion */
         }
@@ -8837,13 +9097,24 @@ function foregroundFocusAssetPath() {
   return isDev ? p : p.replace("app.asar", "app.asar.unpacked");
 }
 
+/**
+ * Which helper mode can name the active window here, or null. Wayland has no protocol for it, so
+ * only KDE answers; elsewhere on Wayland game mode cannot tell and the wheel opens as usual.
+ */
+const foregroundHelperMode = () => {
+  if (process.platform === "win32" || !isWaylandNative) return "foreground-focus";
+  return /kde/i.test(process.env.XDG_CURRENT_DESKTOP || "") ? "foreground-kwin" : null;
+};
+
 function ensureForegroundFocusHelper() {
-  if (process.platform !== "win32" || foregroundFocusHelper) return;
+  if (foregroundFocusHelper) return;
+  const mode = foregroundHelperMode();
+  const nativeHelper = mode && getNativeHelperExePath();
+  if (process.platform !== "win32" && !nativeHelper) return;
   foregroundFocusHelperReady = false;
-  const nativeHelper = getNativeHelperExePath();
   const child = nativeHelper
     ? (diagLog(`[Foreground] Spawning native helper: ${nativeHelper}`),
-       spawn(nativeHelper, ["foreground-focus"], { windowsHide: true }))
+       spawn(nativeHelper, [mode], { windowsHide: true }))
     : spawn(
         "powershell",
         ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-File", foregroundFocusAssetPath()],
@@ -8893,6 +9164,7 @@ function ensureForegroundFocusHelper() {
 }
 
 function writeForegroundFocus(hwnd) {
+  if (isWaylandNative) return; // no window ids there; the overlay takes focus when it is shown
   if (!foregroundFocusHelper || !foregroundFocusHelperReady || !foregroundFocusHelper.stdin?.writable) {
     pendingForegroundHwnd = hwnd;
     return;
@@ -9058,7 +9330,6 @@ function performIdleMemoryCleanup() {
  * wheel closed, not to bound normal operation.
  */
 function getForegroundSnapshotFast() {
-  if (process.platform !== "win32") return Promise.resolve(null);
   return new Promise((resolve) => {
     ensureForegroundFocusHelper();
     if (!foregroundFocusHelper || !foregroundFocusHelperReady || !foregroundFocusHelper.stdin?.writable) {
@@ -9170,7 +9441,11 @@ ipcMain.handle("was-opened-at-login", () => {
  * itself away again.
  */
 ipcMain.on("get-launch-flags", (event) => {
-  event.returnValue = { openedAtLogin: startedAtLogin };
+  event.returnValue = {
+    openedAtLogin: startedAtLogin,
+    /** Login start, or the reopen after an update started from the tray: Settings stays closed. */
+    startInTray: startedAtLogin || reopenedIntoTray,
+  };
 });
 
 ipcMain.handle("get-app-version", () => app.getVersion());
@@ -9260,35 +9535,69 @@ const runUpdateCheck = async () => {
 
 ipcMain.handle("check-for-updates", () => runUpdateCheck());
 
-/** Restart to install — the user picks the moment, in the Settings row. */
-const installUpdateNow = () => {
+/**
+ * Restart to install — the user picks the moment, in the Settings row, the tray menu or the badge
+ * on the wheel's hub.
+ *
+ * Not `quitAndInstall`. The installer is the assisted one (`oneClick: false`, for the folder
+ * choice on a first install), and electron-updater only makes it silent when asked to — so the
+ * restart the user asked for opened the whole first-install wizard, Next buttons and all. This is
+ * the same silent install + splash the launch-time path runs, started from here instead.
+ *
+ * `reopen` is where the new version comes back: "tray" from the tray menu and the wheel (the user
+ * was not looking at a window), "window" from Settings.
+ */
+const installUpdateNow = (reopen = "window") => {
   if (isStoreBuild()) return;
   /** There is only something to install after `update-downloaded`; before that there is no file. */
   if (lastKnownUpdate.state !== "ready") return;
   if (updateInstallInProgress) return;
-  diagLog("[Update] Install requested by the user");
+  diagLog(`[Update] Install requested by the user (reopens into ${reopen})`);
   updateInstallInProgress = true;
 
   /** The pointer may be parked at the wheel's centre: give it back while the helper is alive. */
   releaseRadialCursor();
   /**
-   * Stop the helpers BEFORE exiting. `will-quit` stops them too, but `quitAndInstall` runs the
-   * installer as soon as the process ends, and one orphan PowerShell with a file from the install
-   * folder open is enough for the replacement to fail.
+   * Stop the helpers BEFORE exiting. `will-quit` stops them too, but the installer starts the
+   * moment the spawn succeeds, and one orphan PowerShell with a file from the install folder open
+   * is enough for the replacement to fail.
    */
   stopMouseHookForShutdown();
   stopRadialMouseBlocker();
   stopForegroundFocusHelper();
   systemStatus.stop();
 
+  /** Last resort, silent all the same: no note (or no spawn) must not bring the wizard back. */
+  const fallBackToUpdater = () => getAutoUpdater().quitAndInstall(true, true);
+
+  const pending = readPendingUpdate();
+  if (!pending || !fs.existsSync(pending.installerPath)) {
+    diagLog("[Update] No installer on record — handing the install to electron-updater");
+    fallBackToUpdater();
+    return;
+  }
+
   /**
-   * `isForceRunAfter: true` — without this NSIS installs and does NOT relaunch the app, forcing the
-   * user to open it by hand. An app that lives in the tray simply vanished after updating.
+   * The note carries the reopen target across the install, and counts this as an attempt: if the
+   * installer dies, the next launch retries it within the same limit as any other.
    */
-  getAutoUpdater().quitAndInstall(false, true);
+  const note = {
+    ...pending,
+    attempts: (Number(pending.attempts) || 0) + 1,
+    lastAttemptAt: Date.now(),
+    reopen: reopen === "tray" ? "tray" : "window",
+  };
+  writePendingUpdate(note);
+
+  const started = startPendingInstaller(note, {
+    /** `quit`, not `exit`: `will-quit` still tidies up; `before-quit` skips the renderer flush. */
+    onStarted: () => app.quit(),
+    onFailed: fallBackToUpdater,
+  });
+  if (!started) fallBackToUpdater();
 };
 
-ipcMain.on("install-update-now", installUpdateNow);
+ipcMain.on("install-update-now", (_event, reopen) => installUpdateNow(reopen === "tray" ? "tray" : "window"));
 
 ipcMain.on("show-window", async () => {
   // The renderer can request its first reveal before createWindow has finished.
@@ -9548,6 +9857,16 @@ ipcMain.on("close-radial", () => {
 });
 
 /**
+ * The overlay renderer has painted the wheel away, so the parked window can go back to idle.
+ *
+ * The fallback timer in `parkOverlayUntilCleared` covers a renderer that never answers; this is the
+ * normal path, and on an idle machine it arrives within a frame of the close.
+ */
+ipcMain.on("radial-cleared", () => {
+  restoreOverlayAfterClear();
+});
+
+/**
  * Wheel → writer. The overlay reads the config and never writes it; the settings renderer is the
  * only thing that touches disk, so anything the wheel changes is forwarded there to be saved.
  */
@@ -9719,10 +10038,10 @@ ipcMain.handle("select-file", async (_event, options = {}) => {
     const result = await dialog.showOpenDialog(targetWin, {
       properties: ["openFile"],
       filters: anyFile
-        ? [{ name: "All Files", extensions: ["*"] }]
+        ? [{ name: mainI18n.t("filterAllFiles"), extensions: ["*"] }]
         : [
-            { name: "Executables", extensions: ["exe", "lnk", "bat", "cmd"] },
-            { name: "All Files", extensions: ["*"] },
+            { name: mainI18n.t("filterExecutables"), extensions: ["exe", "lnk", "bat", "cmd"] },
+            { name: mainI18n.t("filterAllFiles"), extensions: ["*"] },
           ],
     });
     if (!result.canceled && result.filePaths.length > 0) {

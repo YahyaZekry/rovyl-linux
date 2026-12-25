@@ -50,9 +50,9 @@ console.log('area-click-smoke: OK (actual aim and mouseup handlers)');
 const settingsText = readFileSync(new URL('../src/components/PrecisionSettings.tsx', import.meta.url), 'utf8');
 const settingsAst = ts.createSourceFile('PrecisionSettings.tsx', settingsText, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const triggerCode = ts.transpile(['keyboardTriggerOn','mouseTriggerOn','toggleTrigger'].map(name => declaration(name, settingsAst)).join('\n') + '\nthis.toggle = toggleTrigger; this.mouseOn = mouseTriggerOn;', {target:ts.ScriptTarget.ES2022});
-function toggle(config, key, isLinux = true) {
+function toggle(config, key) {
   let next;
-  const context = vm.createContext({config,isLinux,setConfig:fn=>{next=fn(config);},showToast:()=>{}});
+  const context = vm.createContext({config,setConfig:fn=>{next=fn(config);},showToast:()=>{}});
   vm.runInContext(triggerCode, context);
   context.toggle(key);
   return { next, mouseOn: context.mouseOn };
@@ -69,9 +69,6 @@ result = toggle({enableKeyboardTrigger:false,enableMouseTrigger:true,middleClick
 assert.equal(result.next.enableKeyboardTrigger, true);
 assert.equal(result.next.enableMouseTrigger, false);
 assert.equal(result.next.middleClickOpensMenu, true, 'disabling the trigger leaves its legacy preference intact');
-result = toggle({enableKeyboardTrigger:true,enableMouseTrigger:true,middleClickOpensMenu:false}, 'enableMouseTrigger', false);
-assert.equal(result.mouseOn, true, 'Windows keeps independent trigger and menu controls');
-assert.equal(result.next.middleClickOpensMenu, false);
 console.log('area-click-smoke: trigger settings OK (legacy flags and last-trigger fallback)');
 
 const radialText = readFileSync(new URL('../src/RadialApp.tsx', import.meta.url), 'utf8');

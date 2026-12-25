@@ -118,3 +118,16 @@ AUR publication succeeded: workflow run `43606472073` passed the permission and 
 User reported a clipped first-run dialog, default-looking button, unexpected displayed version and gdb-index output when installing AUR 1.17.1-2. The app correctly displays 1.17.1; -2 is the AUR package revision. Fixed the dialog’s undefined spacing/titlebar variables, scoped button styling, theme inheritance and constrained scrolling; the dismissal control stays visible at short heights. Browser preview verified both themes and a 800x420 viewport. AUR packaging now disables strip/debug for the already-built AppImage; a real makepkg build completed without gdb-index/objcopy warnings. The Wayland Vulkan warning appeared after installation while the app continued to load; no GPU settings were changed. Prepared app version 1.17.2; publication and a test on the other machine remain pending.
 
 Published v1.17.2 after GitHub tests, all tagged Linux package builds and the AUR publish job passed. Verified AUR RPC 1.17.2-1, package options `!strip`/`!debug`, and matching GitHub/AUR AppImage SHA-256. Mirrored the GitLab tag against an identical source tree. The affected machine still needs to test the update; multi-monitor and scaling remain untested.
+
+
+### 2026-12-25 — Merge the end of upstream's Electron line; Linux audit; README
+
+Merged upstream `8d0ecd3` on `sync/upstream-1.19`. Upstream's next commits replace the app with a Windows-only Rust program, so there is nothing further to merge. Where the sides disagreed the fork's behaviour won: quiet tray start, sounds off by default, Linux mouse rows, overlay hidden on Wayland.
+
+Settings: the released 1.17.2 Appearance page mixed wheel placement and both docks in with the look of the wheel. Position is now in Activation and the docks have their own page; `settings-layout-smoke` guards it. Rows from another page showing up could not be reproduced on 1.17.2.
+
+Audit, all fixed: X11 short middle clicks never reached the app (XAllowEvents after the injected press thawed our own grab), and a leftover synthetic counter swallowed later gestures; keyboard Hold never saw the release on either session type; command shortcuts and "open terminal" assumed PowerShell/cmd; Flatpak/Snap folders were wrong; game mode never saw the active window. KWin answers `foreground-kwin` in about 20 ms.
+
+X11 cannot hand a held button to an app: the server drops a second press of a button that is down. Long presses land as a click on release, and drags are dropped.
+
+Tested: built app on a private X display (settings, wheel, Arabic), `x11-gesture-smoke` against real X events. The new Wayland paths other than the KWin query rely on the hosted E2E run and still need use on the real desktop. Multi-monitor and scaling remain untested.

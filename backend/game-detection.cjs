@@ -12,6 +12,7 @@ const GAME_PATH_MARKERS = [
   "\\riot games\\",
   "\\ea games\\",
   "\\ubisoft game launcher\\games\\",
+  "\\games\\heroic\\",
 ];
 
 const LAUNCHER_EXECUTABLES = new Set([
@@ -40,6 +41,9 @@ const ENGINE_MARKER_FILES = [
   "EOSSDK-Win32-Shipping.dll",
   "Galaxy64.dll",
   "Galaxy.dll",
+  "libsteam_api.so",
+  "UnityPlayer.so",
+  "GameAssembly.so",
 ];
 
 function normalizedWindowsPath(value) {
@@ -66,7 +70,11 @@ function hasEngineMarkerNearExecutable(exePath) {
 
 function detectGameExecutable({ exePath, cmdline = "" } = {}) {
   const normalized = normalizedWindowsPath(exePath);
-  if (!normalized || !normalized.endsWith(".exe")) return false;
+  if (!normalized) return false;
+  /** Native Linux builds have no extension, and under Proton the process is wine's own loader. */
+  if (!normalized.endsWith(".exe")) {
+    return GAME_PATH_MARKERS.some((marker) => normalized.includes(marker)) || hasEngineMarkerNearExecutable(exePath);
+  }
 
   const base = path.win32.basename(normalized);
   if (LAUNCHER_EXECUTABLES.has(base)) return false;
