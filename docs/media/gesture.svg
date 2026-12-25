@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 200" font-family="system-ui,-apple-system,'Segoe UI',sans-serif" role="img" aria-label="Press the middle button, aim at a shortcut, click to open it">
+  <style>
+    .c{fill:#141416;stroke:#2c2c30}.t{fill:#f4f4f5;font-size:16px;font-weight:600;text-anchor:middle}.s{fill:#a1a1aa;font-size:12px;text-anchor:middle}
+    .i{fill:#232327;stroke:#3f3f46}.on{fill:#fcc624}
+    .press{animation:press 3s infinite}.grow{transform-box:fill-box;transform-origin:center;animation:grow 3s infinite}
+    .aim{animation:aim 3s infinite}.lit{animation:lit 3s infinite}.ring{transform-box:fill-box;transform-origin:center;animation:ring 3s infinite}
+    @keyframes press{0%,15%,70%,100%{fill:#3f3f46}25%,60%{fill:#fcc624}}
+    @keyframes grow{0%,20%{transform:scale(.2);opacity:0}45%,90%{transform:scale(1);opacity:1}100%{opacity:0}}
+    @keyframes aim{0%,15%{transform:translate(0,0)}55%,100%{transform:translate(31px,-19px)}}
+    @keyframes lit{0%,45%{fill:#232327}60%,100%{fill:#fcc624}}
+    @keyframes ring{0%,30%{transform:scale(.5);opacity:0}45%{opacity:1}85%,100%{transform:scale(1.7);opacity:0}}
+    @media (prefers-reduced-motion:reduce){*{animation:none!important}}
+  </style>
+  <rect class="c" x="1" y="1" width="240" height="198" rx="16"/><rect class="c" x="260" y="1" width="240" height="198" rx="16"/><rect class="c" x="519" y="1" width="240" height="198" rx="16"/>
+  <rect x="99" y="28" width="44" height="72" rx="22" fill="#232327" stroke="#52525b"/><rect class="press" x="117" y="40" width="8" height="18" rx="4"/>
+  <g transform="translate(380 66)"><g class="grow"><circle class="i" cy="-36" r="11"/><circle class="i lit" cx="34" cy="-19" r="11"/><circle class="i" cx="34" cy="19" r="11"/><circle class="i" cy="36" r="11"/><circle class="i" cx="-34" cy="19" r="11"/><circle class="i" cx="-34" cy="-19" r="11"/></g><path class="aim" d="M0 0l4 15 4-6 7-1z" fill="#fff"/></g>
+  <g transform="translate(639 66)"><circle class="ring" r="28" fill="none" stroke="#fcc624" stroke-width="2"/><circle class="on" r="22"/><path d="M-7 -6l6 6-6 6M2 7h8" fill="none" stroke="#141416" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></g>
+  <text class="t" x="121" y="140">Press</text><text class="s" x="121" y="162">Middle button, a side button,</text><text class="s" x="121" y="178">or Alt+Z</text>
+  <text class="t" x="380" y="140">Aim</text><text class="s" x="380" y="162">Move toward a shortcut.</text><text class="s" x="380" y="178">No need to reach it.</text>
+  <text class="t" x="639" y="140">Go</text><text class="s" x="639" y="162">Click, or release in Hold mode.</text><text class="s" x="639" y="178">The wheel is gone.</text>
+</svg>

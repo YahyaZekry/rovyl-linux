@@ -1,157 +1,123 @@
 <div align="center">
 
-<img src="docs/media/banner.png" alt="" width="720">
-
 # Rovyl for Linux
 
 **One gesture. Any destination.**
 
-A radial launcher for Linux. Hold the middle mouse button, aim, release — over Wayland and X11.
+A radial launcher for the Linux desktop. Press a mouse button, aim, and your app, folder, site or command opens.
 
-![Platform](https://img.shields.io/badge/platform-Linux-fcc624?style=flat-square&logo=linux&logoColor=black)
-![Tested on](https://img.shields.io/badge/tested%20on-KDE%20Plasma%206%20%7C%20Wayland-1d99f3?style=flat-square)
-![Electron](https://img.shields.io/badge/Electron-44-47848f?style=flat-square&logo=electron&logoColor=white)
+[![Release](https://img.shields.io/github/v/release/YahyaZekry/rovyl-linux?style=flat-square&color=fcc624)](https://github.com/YahyaZekry/rovyl-linux/releases/latest)
+[![AUR](https://img.shields.io/aur/version/rovyl-bin?style=flat-square&logo=archlinux&logoColor=white&color=1793d1)](https://aur.archlinux.org/packages/rovyl-bin)
+[![Tests](https://img.shields.io/github/actions/workflow/status/YahyaZekry/rovyl-linux/tests.yml?branch=main&style=flat-square&label=tests)](https://github.com/YahyaZekry/rovyl-linux/actions/workflows/tests.yml)
+![Wayland and X11](https://img.shields.io/badge/Wayland%20%2B%20X11-Linux-fcc624?style=flat-square&logo=linux&logoColor=black)
+[![License](https://img.shields.io/badge/license-GPL--3.0-6e7681?style=flat-square)](LICENSE)
+
+<img src="docs/media/wheel.gif" alt="The wheel opens, a beam follows the pointer around the shortcuts, and scrolling switches to another workspace" width="760">
+
+[Install](#install) · [Desktop support](#desktop-support) · [Middle click](#your-middle-click-still-works) · [Build](#building)
+
+<a href="https://buymeacoffee.com/YahyaZekry"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-ffdd00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Buy me a coffee"></a>
 
 </div>
 
----
+## How it works
 
-## What it is
+<div align="center"><img src="docs/media/gesture.svg" alt="Press, aim, go" width="760"></div>
 
-Hold a mouse button and a wheel of your shortcuts blooms on screen. Move toward what you
-want, release — apps, folders, files, websites, commands. No window between you and your
-work.
+- **Anything on the wheel:** apps (Flatpak and Snap included), folders, files, websites, and commands that run in your own shell and terminal.
+- **Workspaces:** separate wheels for work, play or a project. Scroll or press a number to switch.
+- **Recent folders:** open a recent project straight from the wheel in VS Code-style editors.
+- **Docks:** optional strips with your icons, or the clock, battery, network and volume.
+- **Quiet:** it starts in the tray, and can stay out of the way of fullscreen apps and games.
+- **Eight languages:** English, Arabic, Chinese, German, Japanese, Portuguese, Russian and Spanish. The workspace editor is still partly in English.
 
-This is a Linux port of [Rovyl](https://github.com/HenryCauan/rovyl) (originally Windows),
-rebuilt for Wayland: the gesture engine is a small C helper that talks to your input
-devices directly (evdev) and re-injects events through a virtual pointer, so it works on
-KDE Plasma, wlroots compositors (sway, Hyprland, …) and X11 alike. No compositor plugins.
-
-## Tested on
-
-| | |
-|---|---|
-| **Primary** | Arch-based (Garuda) · KDE Plasma 6 · Wayland · NVIDIA (open kernel module) |
-| **Expected to work** | Any Wayland compositor, X11 sessions, Electron-supported distros |
-| **Electron** | 44 (native Wayland) |
-
-The latest Near mouse placement and Area tracking fixes were user-confirmed on the
-primary KDE Wayland setup on 2026-11-11. This does not cover the combinations below.
-
-### Still untested
-
-- [ ] **Multiple monitors:** verify Screen → Screen under mouse opens on the correct
-  monitor with Wheel location → Screen center, then try Near mouse on each monitor.
-- [ ] **Display scaling:** repeat Near mouse placement and Area selection at 125% and
-  150%, where supported.
-- [ ] **Mixed scaling:** repeat on two monitors using different scale factors.
-
-Use a harmless shortcut such as a folder. Try the screen center and corners, then
-move far from the wheel's icons: Area highlighting and selection should continue
-across that monitor. Check for sideways jumps, clipped icons or incorrect selections.
-Moving the wheel inward near an edge is expected to keep its icons visible. Restore
-your usual scaling afterward.
+<table>
+<tr>
+<td><img src="docs/media/workspaces.png" alt="Workspaces page in Settings"></td>
+<td><img src="docs/media/settings.png" alt="Appearance page in Settings with a live preview"></td>
+</tr>
+</table>
 
 ## Install
 
-**AUR:** Install [`rovyl-bin`](https://aur.archlinux.org/packages/rovyl-bin) using your preferred AUR helper.
-
-**AppImage** (any distro):
+**Arch and derivatives**, from the [AUR](https://aur.archlinux.org/packages/rovyl-bin):
 
 ```bash
-# from a release, or build it yourself (see Building)
+paru -S rovyl-bin
+```
+
+**Debian and Ubuntu:** download the `.deb` for your version from the [latest release](https://github.com/YahyaZekry/rovyl-linux/releases/latest), then:
+
+```bash
+sudo apt install ./Rovyl-*.deb
+```
+
+**Any other distro**, with the AppImage from the same page:
+
+```bash
 chmod +x Rovyl-*.AppImage
 ./Rovyl-*.AppImage
 ```
 
-**Deb** (Debian 12/13, Ubuntu 22.04/24.04):
+**On Wayland, one more step.** The gesture helper reads your mouse from the kernel, so your user has to be in the `input` group. This lets programs you run read your input devices. Log out and back in afterwards:
 
 ```bash
-sudo dpkg -i Rovyl-*.deb
+sudo usermod -aG input $USER
 ```
 
-**Permissions** — the gesture helper reads your mouse at the kernel level. Add your user
-to the `input` group (the deb does this for you; otherwise `sudo usermod -aG input $USER`
-and log back in).
+If no window ever appears, your kernel may be blocking Electron's sandbox. Start Rovyl with `ELECTRON_DISABLE_SANDBOX=1`. Alpine and other musl systems are not supported yet ([#3](https://github.com/YahyaZekry/rovyl-linux/issues/3)).
 
-**Hardened kernels** — if the window never appears, your kernel blocks Electron's
-sandbox: launch with `ELECTRON_DISABLE_SANDBOX=1`.
+## Desktop support
 
-## Middle click behaviour — read this
+| | KDE Plasma (Wayland) | Other Wayland desktops | X11 |
+|---|:---:|:---:|:---:|
+| Mouse button and keyboard trigger | ✓ | ✓ | ✓ |
+| Wheel opens at the pointer | ✓ | screen center | ✓ |
+| Stays away in fullscreen apps | ✓ | – | ✓ |
+| Launch without clicking | – | – | ✓ |
+| Middle-button drag and autoscroll | ✓ ¹ | ✓ ¹ | – ² |
 
-One physical button can't be both "native middle click" and "open the menu", so click
-mode splits presses by how long you hold them:
+¹ Turn autoscroll on for the `rovyl-fwd-…` device in your desktop's mouse settings.
+² Use a side button or the keyboard as the trigger if you need middle-button drags.
 
-- **Under the threshold** — a pure native click (pastes selected text, closes a browser tab or opens a link).
-  The menu never opens, and the click lands instantly.
-- **Between the threshold and one second** — the menu opens, and the native click is
-  cancelled.
-- **Past one second** — the button is handed to the app (autoscroll, if your desktop has
-  it enabled for the `rovyl-fwd-…` device).
+Daily use is on Garuda (Arch), KDE Plasma 6, Wayland. Automated tests cover the gestures on Wayland and X11. **Several monitors and fractional scaling have not been tested yet**, so reports are welcome.
 
-No guessing at milliseconds: **Settings → Activation → Mouse → Calibrate from your own clicks** walks
-you through five real presses — three fast (like closing a tab), two slower (like you
-want the menu) — and sets the boundary between them. You can also drag the threshold by
-hand ("Menu hold threshold").
+On Wayland a taskbar entry shows while the wheel is open, and the wheel cannot draw over some fullscreen games. The [Wayland notes](docs/wayland-port-plan.md) explain why.
 
-If one click is too cramped, enable **Open with a double-click**: two quick
-presses open the wheel and a single quick press stays native (it lands ~300 ms late
-while Rovyl listens for the second press).
+## Your middle click still works
 
-Full control lives in **Settings → Activation** under Keyboard and Mouse. Turn off
-**Mouse shortcut** to keep the button native and open Rovyl with the keyboard instead.
-**Launch at startup** (Settings → General) writes a real XDG autostart entry.
+One button cannot paste and open a menu at the same moment, so Rovyl goes by how long you press:
 
-## Known limitations on Wayland
+| Press | Result |
+|---|---|
+| Quick | A normal middle click: paste, close a tab, open a link |
+| A little longer | The wheel opens |
+| Over a second | The button goes to the app |
 
-- **Near mouse placement requires KDE Plasma on Wayland.** It reads KWin's compositor
-  coordinates; other Wayland desktops fall back to screen center. Multi-monitor and
-  scaling combinations remain untested (see above).
-- **A taskbar entry appears while the wheel is open** — Wayland has no skip-taskbar
-  protocol for normal windows. It disappears when the wheel closes.
-- **It does not appear over fullscreen games** (planned: layer-shell overlay).
-- **Autoscroll** needs the KDE per-device toggle enabled for the `rovyl-fwd-…` pointer
-  (System Settings → Mouse → pick the Rovyl device). Its pointer speed is also tuned
-  separately from your physical mouse.
-- **No pointer warping** — the "open without clicking" (dwell) cursor parking is
-  unavailable.
-
-See **[docs/wayland-port-plan.md](docs/wayland-port-plan.md)** for why each of these is
-the way it is, and what's planned.
+**Settings → Activation → Set it from your own clicks** finds the right timing from five presses. You can also open the wheel with a double-click, use a side button, or turn the mouse off and keep only the keyboard.
 
 ## Building
 
-Requires **Node 20+** and, on Linux, `build-essential libx11-dev libxtst-dev libglib2.0-dev pkg-config` (the C
-gesture helper compiles as part of the build).
+You need Node 20 or newer and the libraries for the C gesture helper. On Debian and Ubuntu:
+
+```bash
+sudo apt install build-essential libx11-dev libxtst-dev libglib2.0-dev pkg-config
+```
 
 ```bash
 git clone https://github.com/YahyaZekry/rovyl-linux
-cd rovyl
+cd rovyl-linux
 npm install
-npm run dist      # AppImage + deb in build-out/
-npm start         # dev server + Electron
+npm start         # run it
+npm run dist      # AppImage and deb in build-out/
 ```
 
-Google sign-in (licensing) needs your own OAuth credentials — copy `.env.example` to
-`.env.local`.
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) describes how the pieces fit together.
 
-## Credits & licence
+## Credits and license
 
-Linux port of **[Rovyl](https://github.com/HenryCauan/rovyl)** by Henry Cauan (upstream
-active at [arshit09/rovyl](https://github.com/arshit09/rovyl)). All the good
-architecture is theirs; the Wayland parts are documented in
-[docs/wayland-port-plan.md](docs/wayland-port-plan.md) and
-[.project-knowledge/](.project-knowledge/).
+A Linux port of [Rovyl](https://github.com/arshit09/rovyl), created for Windows by [Henry Cauan](https://github.com/HenryCauan/rovyl) and continued by arshit09. The Windows app has since been rewritten in Rust. This project carries on the Electron version, for Linux only.
 
-Licensed under the **GNU GPL v3.0** — see [LICENSE](LICENSE).
+Released under the [GNU GPL v3.0](LICENSE).
 
----
-
-<details>
-<summary>🧠 AI Context</summary>
-
-This project uses the [project-knowledge](https://github.com/YahyaZekry/project-knowledge-skill) skill to maintain a `.project-knowledge/` folder — a living, AI-readable map of the codebase. Every AI session loads only the files relevant to the current task instead of scanning from scratch.
-
-Built by [Yahya Zekry](https://github.com/YahyaZekry/project-knowledge-skill).
-
-</details>
+If Rovyl saves you a few clicks, you can [buy me a coffee](https://buymeacoffee.com/YahyaZekry).
