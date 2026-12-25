@@ -11,7 +11,7 @@ backend/                  Electron main process + platform helpers
   native-helper/rovyl-helper.cs C# source of rovyl-helper.exe (mouse blocker + foreground focus)
   mouse-blocker.ps1             PowerShell fallback: WH_MOUSE_LL hook
   foreground-focus.ps1 / get-foreground-exe.ps1 / extract-icon.ps1 / taskbar-control.ps1 /
-  simulate-keys.ps1 / find_lnks.ps1
+  simulate-keys.ps1
   win32-launch.js               command parsing/quoting for launching (pure string logic)
   linux-desktop.cjs             Linux desktop integration: .desktop scan, theme icons, gio/gtk-launch, terminal handling
   native-helper-linux/rovyl-helper.c   C source of rovyl-helper-linux (X11 grabs + XTest, same line protocol as the C# helper)

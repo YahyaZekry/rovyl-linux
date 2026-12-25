@@ -1,6 +1,6 @@
 # Roadmap
 
-> Part of Rovyl/.project-knowledge/ | Last updated: 2026-11-11
+> Part of Rovyl/.project-knowledge/ | Last updated: 2026-12-25
 > Forward-looking only. TODO.md is the source of truth for its own backlog (stable §.n ids).
 
 ## Current Goal
@@ -8,7 +8,7 @@
 Maintain the Linux Electron app independently of upstream's Windows-native rewrite.
 
 1. User confirmed quiet startup and current desktop behavior on 2026-11-13; keep multi-monitor and scaling acceptance open.
-2. Upstream integration remains incomplete: 73 incoming commits were not merged; the workflow only reports them. Twenty-eight commits belong to the last compatible Electron-era line through 1.19. Selected settings polish and optional sounds are now ported (five Electron commits); dismissal changes were skipped at the user’s request. Keep the Windows-native rewrite out of this Linux app; no full upstream merge is claimed.
+2. Upstream is merged through `8d0ecd3`, the end of its Electron line (1.19 plus Japanese). Everything after it is the Windows-only Rust rewrite and stays out; the weekly workflow only reports it.
 3. v1.17.2 is published on GitHub and AUR; monitor Chaotic-AUR triage and test the display combinations listed below.
 4. Keep deb udev/postinst polish and Windows compatibility checks separate from this Linux release.
 

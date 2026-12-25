@@ -240,11 +240,9 @@ contextBridge.exposeInMainWorld("electron", {
     ipcRenderer.invoke("get-installed-apps", forceRefresh),
   getOnboardingApps: () => ipcRenderer.invoke("get-onboarding-apps"),
   getStartupApps: () => ipcRenderer.invoke("get-startup-apps"),
-  relaunchApp: () => ipcRenderer.send("relaunch-app"),
   // Settings
   getSettings: () => ipcRenderer.invoke("get-settings"),
   setSettings: (settings) => ipcRenderer.send("set-settings", settings),
-  openSettingsWindow: () => ipcRenderer.send("open-settings-window"),
   resetConfig: () => ipcRenderer.send("reset-config"),
   toggleSettings: () => ipcRenderer.send("toggle-settings"),
   setBackgroundMaterial: (material) =>

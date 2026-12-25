@@ -756,11 +756,9 @@ export interface ElectronAPI {
   getInstalledApps: (forceRefresh?: boolean) => Promise<any[]>;
   getOnboardingApps: () => Promise<any[]>;
   getStartupApps: () => Promise<any[]>;
-  relaunchApp: () => void;
   getSettings: () => Promise<any>;
   setSettings: (settings: any) => void;
   setLoginItemSettings: (settings: { openAtLogin: boolean }) => void;
-  openSettingsWindow: () => void;
   resetConfig: () => void;
   toggleSettings: () => void;
   setBackgroundMaterial: (

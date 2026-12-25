@@ -60,7 +60,6 @@ import { DEFAULT_UI_CONFIG } from '../defaults';
 import {
   DOCK_GAP_MAX,
   DOCK_GAP_MIN,
-  DOCK_POSITION_LABELS,
   SHORTCUT_DOCK_ICON_MAX,
   SHORTCUT_DOCK_ICON_MIN,
   STATUS_DOCK_ICON_MAX,
@@ -167,6 +166,15 @@ interface PrecisionSettingsProps {
   /** Called as soon as the request is honoured, so App can clear it. */
   isPage?: boolean;
 }
+
+const DOCK_POSITION_KEYS = {
+  'top-left': 'cornerTopLeft',
+  'top-center': 'dockPosTopCenter',
+  'top-right': 'cornerTopRight',
+  'bottom-left': 'cornerBottomLeft',
+  'bottom-center': 'dockPosBottomCenter',
+  'bottom-right': 'cornerBottomRight',
+} as const satisfies Record<DockPosition, string>;
 
 export type SectionId = 'general' | 'trigger' | 'sound' | 'appearance' | 'docks' | 'spaces' | 'advanced';
 
@@ -1086,7 +1094,7 @@ export const PrecisionSettings: React.FC<PrecisionSettingsProps> = ({
         {
           key: 'github', group: '', title: t('githubRow'),
           description: t('githubRowDesc'),
-          kind: 'action', actionLabel: 'Open', actionIcon: Github,
+          kind: 'action', actionLabel: t('openAction'), actionIcon: Github,
           keywords: 'source code repository repo issues releases',
           onRun: () => openExternalSiteUrl('https://github.com/YahyaZekry/rovyl-linux'),
         },
@@ -1496,8 +1504,8 @@ export const PrecisionSettings: React.FC<PrecisionSettingsProps> = ({
           key: 'shortcutDock', group: t('dockGroupShortcut'),
           title: t('dockGroupShortcut'),
           description: shortcutDock.items.length
-            ? 'A strip of your own icons beside the open wheel. Click one to launch it.'
-            : 'A strip of your own icons beside the open wheel — Chrome, Steam, a project folder, anything. Nothing is drawn until you add some.',
+            ? t('dockShortcutDesc')
+            : t('dockShortcutDescEmpty'),
           keywords: 'dock strip icons taskbar corner launcher pinned chrome steam discord',
           kind: 'bool', enabled: shortcutDock.enabled,
           onToggle: () => updateShortcutDock({ enabled: !shortcutDock.enabled }),
@@ -1505,11 +1513,9 @@ export const PrecisionSettings: React.FC<PrecisionSettingsProps> = ({
         ...(shortcutDock.enabled ? ([
           {
             key: 'shortcutDock-items', group: t('dockGroupShortcut'), title: t('dockIconsRow'),
-            description: shortcutDock.items.length === 1
-              ? '1 icon in the dock.'
-              : `${shortcutDock.items.length} icons in the dock.`,
+            description: tf('dockIconCount', { count: shortcutDock.items.length }),
             kind: 'open' as const,
-            value: shortcutDock.items.length ? 'Edit' : 'Add icons',
+            value: shortcutDock.items.length ? t('dockEdit') : t('dockAddIcons'),
             onOpen: () => setEditor({ kind: 'dockShortcuts' as const }),
           },
           {
@@ -1522,7 +1528,7 @@ export const PrecisionSettings: React.FC<PrecisionSettingsProps> = ({
              */
             kind: 'dockPosition' as const,
             current: shortcutDock.position,
-            value: DOCK_POSITION_LABELS[shortcutDock.position],
+            value: t(DOCK_POSITION_KEYS[shortcutDock.position]),
             occupied: statusDockIsActive(statusDock)
               ? { position: statusDock.position, label: t('dockGroupSystem') }
               : undefined,
@@ -1561,7 +1567,7 @@ export const PrecisionSettings: React.FC<PrecisionSettingsProps> = ({
             keywords: 'corner edge top bottom left right center centre place position move',
             kind: 'dockPosition' as const,
             current: statusDock.position,
-            value: DOCK_POSITION_LABELS[statusDock.position],
+            value: t(DOCK_POSITION_KEYS[statusDock.position]),
             occupied: shortcutDockIsActive(shortcutDock)
               ? { position: shortcutDock.position, label: t('dockGroupShortcut') }
               : undefined,
@@ -1751,8 +1757,8 @@ export const PrecisionSettings: React.FC<PrecisionSettingsProps> = ({
            * report waiting to be filed.
            */
           description: numberLaunchOn
-            ? 'Press 1–9 to run the shortcut in that position — no Enter. The digits are the wheel’s now, so a workspace still on its default number key cannot be reached; give it a letter instead.'
-            : 'Press 1–9 to run the shortcut in that position, counting clockwise from the top — no Enter, no aiming. It takes the number keys away from workspaces still using them, and turns on the key that steps back out of a folder.',
+            ? t('numberLaunchDescOn')
+            : t('numberLaunchDescOff'),
           kind: 'bool', enabled: numberLaunchOn,
           onToggle: () => update('radialNumberLaunch', !numberLaunchOn),
         },
@@ -1944,8 +1950,7 @@ export const PrecisionSettings: React.FC<PrecisionSettingsProps> = ({
 
     /**
      * One card per page and group, whatever order the rows are declared in. Starting a new card each
-     * time the name changed gave two cards the same React key as soon as a group was interrupted,
-     * and React then left copies of rows on screen after an update.
+     * time the name changed gave two cards the same React key as soon as a group was interrupted.
      */
     const groups = new Map<string, { key: string; name: string; page: string; items: SettingItem[] }>();
     for (const page of pages) {
