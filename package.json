@@ -10,6 +10,7 @@
     "url": "https://github.com/YahyaZekry/rovyl-linux.git"
   },
   "scripts": {
+    "version": "node scripts/version.mjs --sync",
     "dev": "vite",
     "postinstall": "node scripts/brand-dev-electron.cjs --quiet",
     "brand:electron": "node scripts/brand-dev-electron.cjs",

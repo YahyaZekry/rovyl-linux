@@ -1,0 +1,55 @@
+name: Release
+
+# The one way to publish. It releases the version already in package.json on main:
+#   gh workflow run release.yml              publish it
+#   gh workflow run release.yml -f dry_run=true   only check that it could be published
+# Tests refuse a main whose app changed without a new number, so there is nothing to type here.
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only check, publish nothing"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency: release
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: The version is new and the same everywhere
+        run: |
+          node scripts/version.mjs --release
+          echo "TAG=v$(node -p "require('./package.json').version")" >> "$GITHUB_ENV"
+
+      - name: Tests passed on this commit
+        run: |
+          RESULT=$(gh run list --workflow tests.yml --branch main --commit "$GITHUB_SHA" -L 1 --json conclusion --jq '.[0].conclusion')
+          if [[ "$RESULT" != success ]]; then
+            echo "::error::Tests on $GITHUB_SHA: '${RESULT:-not finished}'. Wait for them or fix them first."
+            exit 1
+          fi
+
+      - name: Tag it and start the builds
+        if: ${{ !inputs.dry_run }}
+        # A tag created with GITHUB_TOKEN starts nothing by itself, so the builds are started here.
+        # "Linux builds" then creates the GitHub release and starts the AUR update.
+        run: |
+          gh api "repos/$GH_REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" --silent
+          gh workflow run build-linux.yml --ref "$TAG"
+          gh workflow run docker-publish.yml --ref "$TAG"
+          echo "Releasing $TAG" >> "$GITHUB_STEP_SUMMARY"

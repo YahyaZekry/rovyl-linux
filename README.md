@@ -33,7 +33,7 @@ A radial launcher for the Linux desktop. Press a mouse button, aim, and your app
 
 ## Make it yours
 
-Pick a theme, or set the tile, icon and highlight colors yourself. A live preview in **Settings → Appearance** shows every change. Themes come after v1.17.2; until the next release, [build from source](#building) to use them.
+Pick a theme, or set the tile, icon and highlight colors yourself. A live preview in **Settings → Appearance** shows every change. Themes need Rovyl 1.20 or newer.
 
 <div align="center"><img src="docs/media/themes.png" alt="Six wheel themes: Classic, Nord, Catppuccin, Dracula, Gruvbox and Light" width="860"></div>
 

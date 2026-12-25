@@ -4,11 +4,13 @@
 
 ## Release flow
 
-1. Push a tag: `git tag v1.x.x && git push --tags`
-2. `build-linux.yml` builds deb + AppImage and attaches them to the GitHub Release
-3. `aur-publish.yml` (runs on release published) downloads the AppImage,
-   recomputes `pkgver`/`sha256sums`, regenerates `.SRCINFO`, and pushes to
-   `ssh://aur@aur.archlinux.org/rovyl-bin.git`
+1. In the pull request: `npm version minor --no-git-tag-version` (or `patch`). Tests fail if the app
+   changed and the number did not.
+2. After it is merged and Tests are green on `main`: `gh workflow run release.yml`
+3. `release.yml` tags that commit and starts `build-linux.yml`, which builds the deb files and the
+   AppImage, creates the GitHub Release and starts `aur-publish.yml`
+4. `aur-publish.yml` downloads the AppImage, recomputes `pkgver`/`sha256sums`, regenerates
+   `.SRCINFO`, and pushes to `ssh://aur@aur.archlinux.org/rovyl-bin.git`
 
 ## One-time setup
 
