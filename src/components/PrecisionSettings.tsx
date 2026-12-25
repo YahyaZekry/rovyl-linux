@@ -3846,45 +3846,22 @@ async function resolveAutomaticIcon(item: AppItem): Promise<Partial<AppItem> | n
   }
 }
 
-/**
- * Which shell reads a command shortcut, and whether its window shows. Shared by the add form and the
- * row editor so the two cannot drift apart.
- */
+/** Whether a command shortcut's terminal shows. Shared by the add form and the row editor. */
 function CommandRunOptions({
-  shell,
   windowMode,
-  onShell,
   onWindow,
 }: {
-  shell: 'powershell' | 'cmd';
   windowMode: 'open' | 'hidden';
-  onShell: (value: 'powershell' | 'cmd') => void;
   onWindow: (value: 'open' | 'hidden') => void;
 }) {
   return (
     <div className="zs-launch-options zs-command-options">
       <div>
-        <b>Shell</b>
-        <small>{shell === 'cmd' ? 'Runs with Command Prompt (cmd.exe).' : 'Runs with Windows PowerShell (Microsoft).'}</small>
-      </div>
-      <div className="zs-segmented" role="radiogroup" aria-label="Shell">
-        {([['powershell', 'PowerShell'], ['cmd', 'Command Prompt']] as const).map(([value, label]) => (
-          <button
-            key={value}
-            type="button"
-            role="radio"
-            aria-checked={shell === value}
-            className={shell === value ? 'is-selected' : ''}
-            onClick={() => onShell(value)}
-          >{label}</button>
-        ))}
-      </div>
-      <div>
         <b>Window</b>
         <small>
           {windowMode === 'hidden'
             ? 'Runs in the background with no window. Errors in the first moments still show a card.'
-            : 'Opens a console that stays open, so you can read the output.'}
+            : 'Opens your terminal and leaves it open, so you can read the output.'}
         </small>
       </div>
       <div className="zs-segmented" role="radiogroup" aria-label="Window">
@@ -4493,7 +4470,6 @@ function WorkspaceManager({
   const [commandLine, setCommandLine] = useState('');
   const [commandLabel, setCommandLabel] = useState('');
   const [commandDir, setCommandDir] = useState('');
-  const [commandShell, setCommandShell] = useState<'powershell' | 'cmd'>('powershell');
   const [commandWindow, setCommandWindow] = useState<'open' | 'hidden'>('open');
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [isIconPickerOpen, setIsIconPickerOpen] = useState(false);
@@ -4534,7 +4510,6 @@ function WorkspaceManager({
     setCommandLine('');
     setCommandLabel('');
     setCommandDir('');
-    setCommandShell('powershell');
     setCommandWindow('open');
     setEditingIndex(openEditor ? newIndex : null);
   };
@@ -4798,7 +4773,7 @@ function WorkspaceManager({
    */
   const buildCommandItem = (
     line: string,
-    options?: { label?: string; workingDirectory?: string; shell?: 'powershell' | 'cmd'; window?: 'open' | 'hidden' },
+    options?: { label?: string; workingDirectory?: string; window?: 'open' | 'hidden' },
   ): AppItem | null => {
     const cleanLine = line.trim();
     if (!cleanLine) return null;
@@ -4807,7 +4782,6 @@ function WorkspaceManager({
       id: newShortcutId(), type: 'app', label: options?.label?.trim() || commandNameLabel(cleanLine),
       iconName: DEFAULT_COMMAND_ICON, iconSource: 'lucide', command: cleanLine,
       commandType: 'command', description: 'Command',
-      commandShell: options?.shell ?? 'powershell',
       commandWindow: options?.window ?? 'open',
       ...(dir ? { workingDirectory: dir } : {}),
     };
@@ -4817,7 +4791,6 @@ function WorkspaceManager({
     const nextItem = buildCommandItem(commandLine, {
       label: commandLabel,
       workingDirectory: commandDir,
-      shell: commandShell,
       window: commandWindow,
     });
     if (nextItem) addItem(nextItem);
@@ -5555,7 +5528,7 @@ function WorkspaceManager({
                       value={commandLine}
                       spellCheck={false}
                       onChange={(event) => setCommandLine(event.target.value)}
-                      placeholder={commandShell === 'cmd' ? 'ipconfig /flushdns && pause' : 'git pull; npm run dev'}
+                      placeholder="git pull && npm run dev"
                       onKeyDown={(event) => { if (event.key === 'Enter') addCommand(); }}
                     />
                   </label>
@@ -5568,9 +5541,7 @@ function WorkspaceManager({
                     </div>
                   </div>
                   <CommandRunOptions
-                    shell={commandShell}
                     windowMode={commandWindow}
-                    onShell={setCommandShell}
                     onWindow={setCommandWindow}
                   />
                   <button type="button" className="zs-btn is-primary" disabled={!commandLine.trim()} onClick={addCommand}><Plus size={14} /> Add command</button>
@@ -5734,9 +5705,7 @@ function WorkspaceManager({
                           </div>
                         </div>
                         <CommandRunOptions
-                          shell={item.commandShell ?? 'powershell'}
                           windowMode={item.commandWindow ?? 'open'}
-                          onShell={(value) => updateItem(index, { commandShell: value })}
                           onWindow={(value) => updateItem(index, { commandWindow: value })}
                         />
                       </>

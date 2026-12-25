@@ -16,7 +16,7 @@
  * synthetic events that can reach us are the ones we just injected).
  *
  * X11 modes use DISPLAY; native Wayland gestures use evdev/uinput device access.
- * cursor-query reads KDE KWin compositor coordinates over the session bus without input access.
+ * cursor-query and foreground-kwin ask KDE's KWin over the session bus, without input access.
  */
 
 #include <X11/Xlib.h>
@@ -151,8 +151,9 @@ static void uninstall_grabs(void) {
 }
 
 static void grab_button(int button) {
+  /* The keyboard stays live: frozen, Escape could not cancel a wheel held open by the button. */
   XGrabButton(dpy, button, AnyModifier, root, False,
-              ButtonPressMask | ButtonReleaseMask, GrabModeSync, GrabModeSync, None, None);
+              ButtonPressMask | ButtonReleaseMask, GrabModeSync, GrabModeAsync, None, None);
 }
 
 /* ---------------------------------------------------------------- gesture state */
@@ -167,6 +168,9 @@ static int trigger_hold_mode;
 static int trigger_threshold;
 static int click_hold_ms = DEFAULT_CLICK_HOLD_MS;
 static int click_drag_px = DEFAULT_CLICK_DRAG_PX;
+static int menu_min_ms;                 /* releases at/after this open the menu (0 = never) */
+static int dbl_ms;                      /* double-click watch window (0 = off) */
+static int gesture_double;              /* the current press is the 2nd of a double */
 
 static volatile int record_mode;
 
@@ -175,7 +179,7 @@ static int shortcut_mod_mask;
 static int shortcut_active;
 
 /* Per-press trigger state. */
-static int trigger_held, click_press_armed, click_injected_button;
+static int trigger_held, click_press_armed;
 static int down_x, down_y;
 static long long down_at;
 /* Click mode: a held-back quick click, cancelled by CLICK_CONSUMED when the menu absorbs it. */
@@ -185,34 +189,27 @@ static int x11_pending_button;
 static long long x11_pending_at;
 
 /*
- * Synthetic events we are expecting: the passive grabs fire on our own XTest presses too
- * (the server cannot tell them from real ones). Each pending synthetic event is replayed to
- * the window underneath instead of being interpreted; any REAL press clears the counter, so
- * a lost synthetic event can never eat a later gesture.
+ * Our own XTest press trips the passive grab like a real one, and has to be replayed to the window
+ * underneath instead of being read as a gesture. Only the press comes back: replaying it ends the
+ * grab, so its release goes straight to the app. The deadline keeps a press that never arrives
+ * (the button was ungrabbed meanwhile) from eating a later gesture.
  */
 static int expect_synthetic;
+static long long expect_until;
 
 static int point_in(int x, int y, int l, int t, int r, int b) {
   return x >= l && x < r && y >= t && y < b;
 }
 
+/*
+ * Give the app the click we swallowed. Call it only after the real release has been let through:
+ * an XAllowEvents issued after the injection would thaw the grab the injected press just started,
+ * and the click would be lost.
+ */
 static void passthrough_click(int button) {
-  /* Grab is inactive by the time we inject: the release just processed ended it. */
-  expect_synthetic += 2;
+  expect_synthetic++;
+  expect_until = now_ms() + 200;
   XTestFakeButtonEvent(dpy, button, True, CurrentTime);
-  XTestFakeButtonEvent(dpy, button, False, CurrentTime);
-  XFlush(dpy);
-}
-
-/* The click-mode mid-hold injection: too long or too drags, the app gets its button back. */
-static void inject_button_down(int button) {
-  expect_synthetic += 1;
-  XTestFakeButtonEvent(dpy, button, True, CurrentTime);
-  XFlush(dpy);
-}
-
-static void inject_button_up(int button) {
-  expect_synthetic += 1;
   XTestFakeButtonEvent(dpy, button, False, CurrentTime);
   XFlush(dpy);
 }
@@ -227,6 +224,7 @@ static const char *record_name_for(int button) {
 }
 
 static void handle_button_press(int button, int x, int y) {
+  if (expect_synthetic > 0 && now_ms() > expect_until) expect_synthetic = 0;
   if (expect_synthetic > 0) {
     expect_synthetic--;
     XAllowEvents(dpy, ReplayPointer, CurrentTime);
@@ -263,12 +261,15 @@ static void handle_button_press(int button, int x, int y) {
   }
 
   if (trigger_button_vk && button == vk_to_button(trigger_button_vk) && !trigger_held) {
+    /* Same rule as the evdev mode: a second press while the first is held back is a double. */
+    gesture_double = !trigger_hold_mode && dbl_ms > 0 && x11_pending_passthrough;
+    if (gesture_double) emit("TRIGGER_DOUBLE");
+    x11_pending_passthrough = 0;
     trigger_held = 1;
     down_x = x;
     down_y = y;
     down_at = now_ms();
     click_press_armed = !trigger_hold_mode;
-    click_injected_button = 0;
     emit("TRIGGER_DOWN");
     XAllowEvents(dpy, AsyncPointer, CurrentTime);
     return;
@@ -286,40 +287,44 @@ static void handle_button_press(int button, int x, int y) {
 }
 
 static void handle_button_release(int button, int x, int y) {
-  if (expect_synthetic > 0 && !(trigger_held && button == vk_to_button(trigger_button_vk))) {
-    expect_synthetic--;
-    XAllowEvents(dpy, ReplayPointer, CurrentTime);
-    return;
-  }
-
   if (trigger_held && button == vk_to_button(trigger_button_vk)) {
     trigger_held = 0;
+    XAllowEvents(dpy, AsyncPointer, CurrentTime);
     int dx = x - down_x;
     int dy = y - down_y;
+    int moved = dx * dx + dy * dy;
     long long held = now_ms() - down_at;
-    int threshold = trigger_threshold;
     if (trigger_hold_mode) {
       emit("TRIGGER_UP");
-      if (held <= PASSTHROUGH_MAX_MS && (dx * dx + dy * dy) <= threshold * threshold) {
-        passthrough_click(button);
-      }
+      if (held <= PASSTHROUGH_MAX_MS && moved <= trigger_threshold * trigger_threshold) passthrough_click(button);
+      return;
+    }
+    int armed = click_press_armed;
+    int was_double = gesture_double;
+    click_press_armed = gesture_double = 0;
+    int dragged = moved >= click_drag_px * click_drag_px;
+    if (was_double) {
+      emit("TRIGGER_UP"); /* main opened the menu on TRIGGER_DOUBLE; nothing native may land */
+    } else if (!armed || held >= click_hold_ms || dragged) {
+      /*
+       * Not ours. The server drops a second press of a button that is already down, so the app
+       * cannot be handed the button mid-hold here as evdev does: a long press lands as a click on
+       * release, and a drag is dropped rather than turned into a paste where it ended.
+       */
+      emit("TRIGGER_HOLD");
+      if (armed && !dragged) passthrough_click(button);
     } else {
-      int armed = click_press_armed;
-      click_press_armed = 0;
-      int injected = click_injected_button;
-      click_injected_button = 0;
-      if (injected != 0) {
-        inject_button_up(injected);
-        emit("TRIGGER_HOLD");
-      } else if (!armed || held >= click_hold_ms ||
-                 (dx * dx + dy * dy) >= click_drag_px * click_drag_px) {
-        emit("TRIGGER_HOLD");
+      emit("TRIGGER_UP");
+      int opens_menu = menu_min_ms > 0 && held >= menu_min_ms;
+      if (opens_menu || dbl_ms > 0) {
+        /* Held back: CLICK_CONSUMED or a second press cancels it, otherwise it lands late. */
+        x11_pending_passthrough = 1;
+        x11_pending_button = button;
+        x11_pending_at = now_ms() + (opens_menu ? PASSTHROUGH_DELAY_MS : dbl_ms);
       } else {
-        emit("TRIGGER_UP");
         passthrough_click(button);
       }
     }
-    XAllowEvents(dpy, AsyncPointer, CurrentTime);
     return;
   }
 
@@ -363,31 +368,24 @@ static void reinstall_grabs(void) {
   grabs_installed = 1;
 }
 
-/* Click mode hands the button over mid-hold, so the held press needs the 15 ms poll. */
-static void poll_click_hold(void) {
-  static long long next_check;
-  int armed_button = trigger_button_vk;
-  if (!armed_button || trigger_hold_mode || !click_press_armed || click_injected_button != 0) return;
-  long long now = now_ms();
-  if (now < next_check) return;
-  next_check = now + 15;
-  long long pressed = now - down_at;
-  int overdue = pressed < 0 || pressed >= click_hold_ms;
-  if (!overdue) {
-    Window root_ret, child;
-    int rx, ry, wx, wy;
-    unsigned int mask;
-    if (XQueryPointer(dpy, root, &root_ret, &child, &rx, &ry, &wx, &wy, &mask)) {
-      long long ddx = rx - down_x;
-      long long ddy = ry - down_y;
-      long long drag = click_drag_px;
-      overdue = (ddx * ddx + ddy * ddy) >= drag * drag;
-    }
+/*
+ * Keyboard "hold": Electron's X11 shortcut reports the press and never the release. The keys down
+ * when main asks are the combination; the first one let go ends it.
+ */
+static int hotkey_watch;
+static char hotkey_keys[32];
+
+static void poll_hotkey_watch(void) {
+  char now_down[32];
+  XQueryKeymap(dpy, now_down);
+  int any = 0, lifted = 0;
+  for (int i = 0; i < 32; i++) {
+    if (hotkey_keys[i]) any = 1;
+    if (hotkey_keys[i] & ~now_down[i]) lifted = 1;
   }
-  if (overdue) {
-    click_injected_button = vk_to_button(armed_button);
-    inject_button_down(click_injected_button);
-  }
+  if (any && !lifted) return;
+  hotkey_watch = 0;
+  emit("HOTKEY_RELEASED");
 }
 
 static void apply_command(char *line) {
@@ -411,14 +409,14 @@ static void apply_command(char *line) {
     reinstall_grabs();
   } else if (strcmp(parts[0], "CLICK_CONSUMED") == 0) {
     x11_pending_passthrough = 0; /* main opened the menu: the click is absorbed by the wheel */
+  } else if (strcmp(parts[0], "HOTKEY_WATCH") == 0) {
+    XQueryKeymap(dpy, hotkey_keys);
+    hotkey_watch = 1;
   } else if (strcmp(parts[0], "TRIGGER") == 0) {
-    if (click_injected_button != 0) {
-      inject_button_up(click_injected_button);
-      click_injected_button = 0;
-    }
     click_press_armed = 0;
     if (n >= 2 && strcmp(parts[1], "OFF") == 0) {
       trigger_button_vk = 0;
+      trigger_held = 0;
       reinstall_grabs();
       emit("TRIGGER_OFF");
       return;
@@ -431,6 +429,9 @@ static void apply_command(char *line) {
       trigger_threshold = threshold > 0 ? threshold : 0;
       click_hold_ms = n >= 5 && atoi(parts[4]) > 0 ? atoi(parts[4]) : DEFAULT_CLICK_HOLD_MS;
       click_drag_px = n >= 6 && atoi(parts[5]) > 0 ? atoi(parts[5]) : DEFAULT_CLICK_DRAG_PX;
+      menu_min_ms = n >= 7 && atoi(parts[6]) > 0 ? atoi(parts[6]) : 0;
+      dbl_ms = n >= 8 && atoi(parts[7]) > 0 ? atoi(parts[7]) : 0;
+      gesture_double = 0;
       trigger_button_vk = vk;
       reinstall_grabs();
       emit("TRIGGER_READY");
@@ -481,9 +482,8 @@ static void run_mouse_blocker(void) {
     FD_SET(0, &fds);
     FD_SET(xfd, &fds);
     int maxfd = xfd > 0 ? xfd : 0;
-    /* 15 ms tick while a click-mode press is held, otherwise sleep on the sockets. */
-    struct timeval tv = {0, 15000}, *tvp = trigger_held && !trigger_hold_mode ? &tv : NULL;
-    if (!tvp && x11_pending_passthrough) tvp = &tv;
+    /* 15 ms tick while a click is held back or a shortcut is held, otherwise sleep on the sockets. */
+    struct timeval tv = {0, 15000}, *tvp = x11_pending_passthrough || hotkey_watch ? &tv : NULL;
     int ready = select(maxfd + 1, &fds, NULL, NULL, tvp);
     if (ready < 0 && errno != EINTR) break;
     if (ready > 0 && FD_ISSET(0, &fds)) {
@@ -522,11 +522,9 @@ static void run_mouse_blocker(void) {
     }
     if (x11_pending_passthrough && now_ms() >= x11_pending_at) {
       x11_pending_passthrough = 0;
-      XTestFakeButtonEvent(dpy, x11_pending_button, True, CurrentTime);
-      XTestFakeButtonEvent(dpy, x11_pending_button, False, CurrentTime);
-      XFlush(dpy);
+      passthrough_click(x11_pending_button);
     }
-    poll_click_hold();
+    if (hotkey_watch) poll_hotkey_watch();
   }
   uninstall_grabs();
   XCloseDisplay(dpy);
@@ -853,20 +851,7 @@ static int create_forwarding_device(int src_fd, const char *src_name) {
   return fd;
 }
 
-static void drop_source_at(int i) {
-  /* close, then compact — nothing may be left with a negative fd for select()/FD_SET */
-  if (sources[i].ev_fd >= 0) {
-    ioctl(sources[i].ev_fd, EVIOCGRAB, 0);
-    close(sources[i].ev_fd);
-  }
-  if (sources[i].ui_fd >= 0) {
-    ioctl(sources[i].ui_fd, UI_DEV_DESTROY);
-    close(sources[i].ui_fd);
-  }
-  for (int j = i; j < source_count - 1; j++) sources[j] = sources[j + 1];
-  source_count--;
-  sources[source_count] = (struct ev_source){-1, -1, "", ""};
-}
+static void drop_source_at(int i);
 
 /* `name_filter` scopes grabbing for tests and CI: only mice whose name contains it. */
 static void scan_input_devices(const char *name_filter) {
@@ -942,7 +927,7 @@ static void rescan_input_devices(const char *name_filter) {
     struct pollfd p = {kbd_fds[i], POLLERR | POLLHUP, 0};
     if (poll(&p, 1, 0) > 0 && (p.revents & (POLLERR | POLLHUP))) {
       close(kbd_fds[i]);
-      strcpy(kbd_nodes[i], kbd_nodes[kbd_count - 1]);
+      memmove(kbd_nodes[i], kbd_nodes[kbd_count - 1], sizeof(kbd_nodes[i]));
       kbd_fds[i] = kbd_fds[kbd_count - 1];
       kbd_count--;
     }
@@ -1009,6 +994,35 @@ static int ev_mod_mask;
  */
 static int hotkey_code;                /* evdev key code, 0 = none */
 static int hotkey_mod_mask;
+
+static int hotkey_active;
+
+static void drop_source_at(int i) {
+  /* A mouse unplugged mid-press never sends its release: end the gesture here. The others move
+   * down one slot, so the pointers into the array have to move with them. */
+  if (ev_trigger_src == &sources[i]) {
+    ev_trigger_src = NULL;
+    ev_trigger_held = ev_click_press_armed = ev_click_injected = ev_gesture_double = 0;
+    emit("TRIGGER_HOLD");
+  } else if (ev_trigger_src > &sources[i]) {
+    ev_trigger_src--;
+  }
+  if (ev_pending_passthrough && ev_pending_src == &sources[i]) ev_pending_passthrough = 0;
+  else if (ev_pending_src > &sources[i]) ev_pending_src--;
+
+  /* close, then compact — nothing may be left with a negative fd for select()/FD_SET */
+  if (sources[i].ev_fd >= 0) {
+    ioctl(sources[i].ev_fd, EVIOCGRAB, 0);
+    close(sources[i].ev_fd);
+  }
+  if (sources[i].ui_fd >= 0) {
+    ioctl(sources[i].ui_fd, UI_DEV_DESTROY);
+    close(sources[i].ui_fd);
+  }
+  for (int j = i; j < source_count - 1; j++) sources[j] = sources[j + 1];
+  source_count--;
+  sources[source_count] = (struct ev_source){-1, -1, "", ""};
+}
 
 static int ev_point_in(int x, int y, int l, int t, int r, int b) {
   return x >= l && x < r && y >= t && y < b;
@@ -1193,6 +1207,7 @@ static void ev_apply_command(char *line) {
   } else if (strcmp(parts[0], "HOTKEY") == 0 && n == 3) {
     hotkey_code = atoi(parts[1]);
     hotkey_mod_mask = atoi(parts[2]);
+    hotkey_active = 0;
     if (hotkey_code == 0 || (hotkey_mod_mask & ~(MOD_CTRL | MOD_ALT | MOD_SHIFT | MOD_SUPER))) {
       hotkey_code = 0;
       hotkey_mod_mask = 0;
@@ -1353,12 +1368,21 @@ static void run_mouse_blocker_evdev(const char *name_filter) {
               if (bit) {
                 if (evs[k].value != 0) ev_mod_mask |= bit;
                 else ev_mod_mask &= ~bit;
+                /* Letting go of either half of the combination ends a held shortcut. */
+                if (hotkey_active && (ev_mod_mask & hotkey_mod_mask) != hotkey_mod_mask) {
+                  hotkey_active = 0;
+                  emit("HOTKEY_RELEASED");
+                }
               } else if (hotkey_code && evs[k].code == (unsigned)hotkey_code) {
                 /** Press = fire; release is left alone so the app sees a normal key pair.
                  * Subset match (required mods held, extras tolerated): exact equality breaks
                  * the moment any untracked/stale modifier bit is set in a live session. */
-                if (evs[k].value != 0) {
-                  if ((ev_mod_mask & hotkey_mod_mask) == hotkey_mod_mask) emit("HOTKEY_PRESSED");
+                if (evs[k].value == 1 && (ev_mod_mask & hotkey_mod_mask) == hotkey_mod_mask) {
+                  hotkey_active = 1;
+                  emit("HOTKEY_PRESSED");
+                } else if (evs[k].value == 0 && hotkey_active) {
+                  hotkey_active = 0;
+                  emit("HOTKEY_RELEASED");
                 }
               }
             }
@@ -1366,7 +1390,7 @@ static void run_mouse_blocker_evdev(const char *name_filter) {
         }
         if (got == 0 || (got < 0 && errno != EAGAIN)) {
           close(kbd_fds[i]);
-          strcpy(kbd_nodes[i], kbd_nodes[kbd_count - 1]);
+          memmove(kbd_nodes[i], kbd_nodes[kbd_count - 1], sizeof(kbd_nodes[i]));
           kbd_fds[i] = kbd_fds[kbd_count - 1];
           kbd_count--;
         }
@@ -1395,71 +1419,69 @@ static void run_mouse_blocker_evdev(const char *name_filter) {
 /* ---------------------------------------------------------------- entry */
 
 
-/* One-shot compositor query: raw evdev deltas cannot reproduce Wayland acceleration or scaling. */
-struct cursor_query {
+/*
+ * Questions only the compositor can answer, asked through a one-line KWin script that calls back
+ * over the session bus. Raw evdev deltas cannot reproduce Wayland acceleration or scaling, and no
+ * protocol tells an app which window is active.
+ */
+struct kwin_reply {
   GMainLoop *loop;
   const char *owner;
-  double x, y;
-  int received;
+  gchar *text;
 };
 
-static void cursor_position(GDBusConnection *bus, const gchar *sender, const gchar *path,
-                            const gchar *interface, const gchar *method, GVariant *params,
-                            GDBusMethodInvocation *invocation, gpointer data) {
+static void kwin_reply_received(GDBusConnection *bus, const gchar *sender, const gchar *path,
+                                const gchar *interface, const gchar *method, GVariant *params,
+                                GDBusMethodInvocation *invocation, gpointer data) {
   (void)bus; (void)path; (void)interface; (void)method;
-  struct cursor_query *query = data;
-  if (g_strcmp0(sender, query->owner) != 0) {
+  struct kwin_reply *reply = data;
+  if (g_strcmp0(sender, reply->owner) != 0) {
     g_dbus_method_invocation_return_error_literal(invocation, G_IO_ERROR, G_IO_ERROR_PERMISSION_DENIED, "KWin only");
     return;
   }
-  const char *x, *y;
-  char *end_x, *end_y;
-  g_variant_get(params, "(&s&s)", &x, &y);
-  query->x = g_ascii_strtod(x, &end_x);
-  query->y = g_ascii_strtod(y, &end_y);
-  query->received = *x && *y && !*end_x && !*end_y && isfinite(query->x) && isfinite(query->y);
+  g_free(reply->text);
+  g_variant_get(params, "(s)", &reply->text);
   g_dbus_method_invocation_return_value(invocation, NULL);
-  g_main_loop_quit(query->loop);
+  g_main_loop_quit(reply->loop);
 }
 
-static gboolean cursor_timeout(gpointer data) {
+static gboolean kwin_timeout(gpointer data) {
   g_main_loop_quit(data);
   return G_SOURCE_REMOVE;
 }
 
-static GVariant *cursor_call(GDBusConnection *bus, const char *path, const char *interface,
-                            const char *method, GVariant *params, const GVariantType *type) {
+static GVariant *kwin_call(GDBusConnection *bus, const char *path, const char *interface,
+                           const char *method, GVariant *params, const GVariantType *type) {
   return g_dbus_connection_call_sync(bus, "org.kde.KWin", path, interface, method, params, type,
                                      G_DBUS_CALL_FLAGS_NO_AUTO_START, 300, NULL, NULL);
 }
 
-static int run_cursor_query(void) {
-  int result = 1;
+/* The value of a KWin script expression as text, or NULL. The caller frees it with g_free. */
+static gchar *kwin_eval(const char *expression) {
+  static unsigned serial;
   GDBusConnection *bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
-  if (!bus) return result;
+  if (!bus) return NULL;
   GVariant *owner = g_dbus_connection_call_sync(bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
     "org.freedesktop.DBus", "GetNameOwner", g_variant_new("(s)", "org.kde.KWin"), G_VARIANT_TYPE("(s)"),
     G_DBUS_CALL_FLAGS_NONE, 300, NULL, NULL);
-  if (!owner) { g_object_unref(bus); return result; }
-  const char *owner_name;
-  g_variant_get(owner, "(&s)", &owner_name);
-  struct cursor_query query = { .loop = g_main_loop_new(NULL, FALSE), .owner = owner_name };
+  if (!owner) { g_object_unref(bus); return NULL; }
+  struct kwin_reply answer = { .loop = g_main_loop_new(NULL, FALSE) };
+  g_variant_get(owner, "(&s)", &answer.owner);
   GDBusNodeInfo *info = g_dbus_node_info_new_for_xml(
-    "<node><interface name='org.rovyl.Cursor'><method name='Position'>"
-    "<arg type='s' direction='in'/><arg type='s' direction='in'/></method></interface></node>", NULL);
-  const GDBusInterfaceVTable vtable = { .method_call = cursor_position };
-  guint registration = g_dbus_connection_register_object(bus, "/org/rovyl/Cursor", info->interfaces[0], &vtable, &query, NULL, NULL);
+    "<node><interface name='org.rovyl.Query'><method name='Reply'>"
+    "<arg type='s' direction='in'/></method></interface></node>", NULL);
+  const GDBusInterfaceVTable vtable = { .method_call = kwin_reply_received };
+  guint registration = g_dbus_connection_register_object(bus, "/org/rovyl/Query", info->interfaces[0], &vtable, &answer, NULL, NULL);
   gchar *file = NULL;
-  int fd = registration ? g_file_open_tmp("rovyl-cursor-XXXXXX.js", &file, NULL) : -1;
-  gchar *name = g_strdup_printf("rovyl-cursor-%d", getpid());
+  int fd = registration ? g_file_open_tmp("rovyl-query-XXXXXX.js", &file, NULL) : -1;
+  gchar *name = g_strdup_printf("rovyl-query-%d-%u", getpid(), serial++);
   gboolean loaded = FALSE;
   if (fd >= 0) {
     close(fd);
-    gchar *script = g_strdup_printf(
-      "callDBus('%s', '/org/rovyl/Cursor', 'org.rovyl.Cursor', 'Position', String(workspace.cursorPos.x), String(workspace.cursorPos.y));",
-      g_dbus_connection_get_unique_name(bus));
+    gchar *script = g_strdup_printf("callDBus('%s', '/org/rovyl/Query', 'org.rovyl.Query', 'Reply', String(%s));",
+                                    g_dbus_connection_get_unique_name(bus), expression);
     if (g_file_set_contents(file, script, -1, NULL)) {
-      GVariant *reply = cursor_call(bus, "/Scripting", "org.kde.kwin.Scripting", "loadScript",
+      GVariant *reply = kwin_call(bus, "/Scripting", "org.kde.kwin.Scripting", "loadScript",
         g_variant_new("(ss)", file, name), G_VARIANT_TYPE("(i)"));
       if (reply) {
         gint id;
@@ -1468,21 +1490,17 @@ static int run_cursor_query(void) {
         loaded = id >= 0;
         if (loaded) {
           gchar *path = g_strdup_printf("/Scripting/Script%d", id);
-          reply = cursor_call(bus, path, "org.kde.kwin.Script", "run", NULL, NULL);
+          reply = kwin_call(bus, path, "org.kde.kwin.Script", "run", NULL, NULL);
           g_free(path);
           if (reply) {
             g_variant_unref(reply);
-            if (!query.received) {
+            if (!answer.text) {
               GSource *timeout = g_timeout_source_new(300);
-              g_source_set_callback(timeout, cursor_timeout, query.loop, NULL);
+              g_source_set_callback(timeout, kwin_timeout, answer.loop, NULL);
               g_source_attach(timeout, NULL);
-              g_main_loop_run(query.loop);
+              g_main_loop_run(answer.loop);
               g_source_destroy(timeout);
               g_source_unref(timeout);
-            }
-            if (query.received) {
-              printf("CURSOR %.0f %.0f\n", query.x, query.y);
-              result = 0;
             }
           }
         }
@@ -1491,7 +1509,7 @@ static int run_cursor_query(void) {
     g_free(script);
   }
   if (loaded) {
-    GVariant *reply = cursor_call(bus, "/Scripting", "org.kde.kwin.Scripting", "unloadScript", g_variant_new("(s)", name), NULL);
+    GVariant *reply = kwin_call(bus, "/Scripting", "org.kde.kwin.Scripting", "unloadScript", g_variant_new("(s)", name), NULL);
     if (reply) g_variant_unref(reply);
   }
   if (file) g_unlink(file);
@@ -1499,16 +1517,68 @@ static int run_cursor_query(void) {
   g_free(name);
   if (registration) g_dbus_connection_unregister_object(bus, registration);
   g_dbus_node_info_unref(info);
-  g_main_loop_unref(query.loop);
+  g_main_loop_unref(answer.loop);
   g_variant_unref(owner);
   g_object_unref(bus);
-  return result;
+  return answer.text;
+}
+
+static int run_cursor_query(void) {
+  gchar *text = kwin_eval("workspace.cursorPos.x + ' ' + workspace.cursorPos.y");
+  if (!text) return 1;
+  char *end_x, *end_y;
+  double x = g_ascii_strtod(text, &end_x);
+  double y = g_ascii_strtod(end_x, &end_y);
+  int ok = end_x != text && end_y != end_x && !*end_y && isfinite(x) && isfinite(y);
+  if (ok) printf("CURSOR %.0f %.0f\n", x, y);
+  g_free(text);
+  return ok ? 0 : 1;
+}
+
+/*
+ * `FG` for KDE on Wayland, in the X11 mode's format. KWin says outright whether the window is
+ * fullscreen, so the bounds are only sent when it is: a maximised window never looks like a game.
+ */
+static void snapshot_kwin(void) {
+  gchar *text = kwin_eval(
+    "(function () { var w = workspace.activeWindow; if (!w) return ''; var g = w.frameGeometry;"
+    " return [w.pid, w.fullScreen ? [g.x, g.y, g.width, g.height].map(Math.round).join(',') : '', w.caption].join('\\n'); })()");
+  gchar **part = g_strsplit(text ? text : "", "\n", 3);
+  char exe[PATH_MAX] = "";
+  if (g_strv_length(part) == 3) {
+    gchar *link = g_strdup_printf("/proc/%d/exe", atoi(part[0]));
+    ssize_t r = readlink(link, exe, sizeof(exe) - 1);
+    exe[r > 0 ? r : 0] = '\0';
+    g_free(link);
+    sanitize(part[2]);
+    printf("FG|%s|%s|%s\n", part[1], exe, part[2]);
+    fflush(stdout);
+  } else {
+    emit("FG||");
+  }
+  g_strfreev(part);
+  g_free(text);
+}
+
+static void run_foreground_kwin(void) {
+  char line[64];
+  emit("READY");
+  while (fgets(line, sizeof(line), stdin)) {
+    if (strncmp(line, "FG", 2) == 0) snapshot_kwin();
+    else if (strncmp(line, "TRIM", 4) == 0) emit("TRIM|OK|0");
+    else if (strncmp(line, "EXIT", 4) == 0) return;
+  }
 }
 
 int main(int argc, char **argv) {
   signal(SIGPIPE, SIG_IGN);
 
   if (argc > 1 && strcmp(argv[1], "cursor-query") == 0) return run_cursor_query();
+
+  if (argc > 1 && strcmp(argv[1], "foreground-kwin") == 0) {
+    run_foreground_kwin();
+    return 0;
+  }
 
   if (argc > 1 && strcmp(argv[1], "foreground-focus") == 0) {
     dpy = XOpenDisplay(NULL);
@@ -1540,6 +1610,6 @@ int main(int argc, char **argv) {
     return 0;
   }
 
-  fprintf(stderr, "Usage: rovyl-helper-linux [mouse-blocker <parentPid> | mouse-blocker-evdev <parentPid> | foreground-focus | cursor-query]\n");
+  fprintf(stderr, "Usage: rovyl-helper-linux [mouse-blocker <parentPid> | mouse-blocker-evdev <parentPid> | foreground-focus | foreground-kwin | cursor-query]\n");
   return 1;
 }

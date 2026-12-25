@@ -54,6 +54,7 @@ try {
 const path = require("path");
 const { exec, spawn, execFile, execFileSync } = require("child_process");
 const os = require("os");
+const { fileURLToPath } = require("url");
 const fs = require("fs");
 const win32Launch = require("./win32-launch");
 const linuxDesktop = require("./linux-desktop.cjs");
@@ -554,7 +555,7 @@ function ideIdentityTokens(appName, appCommand) {
     if (alias && !tokens.includes(alias)) tokens.push(alias);
   };
 
-  const command = String(appCommand || "").trim().replace(/^"|"$/g, "");
+  const command = String(appCommand || "").trim().replace(/^"|"$/g, "").replace(/^desktop:/, "");
   const segments = command.split(/[\\/]/).filter(Boolean);
   const executable = segments[segments.length - 1] || "";
 
@@ -577,6 +578,7 @@ function ideIdentityTokens(appName, appCommand) {
 
 /** Directories where apps of this family keep the profile. */
 function ideProfileSearchRoots() {
+  if (process.platform === "linux") return linuxDesktop.configRoots();
   return [process.env.APPDATA, process.env.LOCALAPPDATA].filter(Boolean);
 }
 
@@ -1371,6 +1373,8 @@ let mouseTriggerRecordingPaused = false;
 const mouseTriggerResumeGuards = new WeakSet();
 let triggerRadialShortcut = () => {};
 let releaseRadialShortcut = () => {};
+/** The helper saw the keyboard shortcut let go. Set by the shortcut owner. */
+let releaseHeldShortcut = () => {};
 let onNativeRecordMouse = null;
 let lastRecordedKeyboardModifiers = {
   CTRL: false,
@@ -2894,6 +2898,8 @@ function ensureRadialMouseBlocker() {
         } catch (e) {
           diagLog(`[RadialBlocker] hotkey: ${e.message}`);
         }
+      } else if (line === "HOTKEY_RELEASED") {
+        releaseHeldShortcut();
       } else if (line === "SHORTCUT_DOWN") {
         try {
           triggerRadialShortcut();
@@ -3523,6 +3529,8 @@ function openSettingsFromMainProcess() {
  * (and the tests) that have no `screen`.
  */
 function screenRectToDip(rect) {
+  /** KWin and Electron both speak logical pixels on Wayland: there is nothing to convert. */
+  if (isWaylandNative) return rect;
   if (typeof screen.screenToDipRect !== "function") return null;
   return screen.screenToDipRect(null, rect);
 }
@@ -5326,7 +5334,33 @@ app.whenReady().then(async () => {
         return [];
       }
       
+      /** A desktop entry takes no folder argument; the command line behind it does. */
+      const linuxEditor = process.platform === "linux" && lowerCommand.startsWith(linuxDesktop.APPS_SCHEME)
+        ? linuxDesktop.desktopExec(appCommand.trim())
+        : String(appCommand || "").trim();
+
       const recents = workspaceUris.map(uri => {
+        if (process.platform === "linux") {
+          /** Remote, SSH and container folders are not on this disk, and only their editor can open them. */
+          if (!uri.startsWith("file://")) return null;
+          const target = fileURLToPath(uri);
+          let workingDirectory = target;
+          try {
+            if (!fs.statSync(target).isDirectory()) workingDirectory = path.dirname(target);
+          } catch (e) {
+            return null;
+          }
+          return {
+            id: `recent-${uri}`,
+            label: path.basename(target),
+            iconName: "Folder",
+            iconSource: "lucide",
+            command: `${linuxEditor} ${linuxDesktop.quoteShellArg(target)}`,
+            commandType: "app",
+            description: target,
+            workingDirectory,
+          };
+        }
         // Convert file:///c%3A/path to C:\path
         let decoded = decodeURIComponent(uri.replace("file:///", ""));
         if (process.platform === 'win32') {
@@ -5409,7 +5443,7 @@ app.whenReady().then(async () => {
         };
       });
 
-      return recents.filter(r => r.label && r.label !== ".").slice(0, 6); // Top 6 MRU
+      return recents.filter(r => r && r.label && r.label !== ".").slice(0, 6); // Top 6 MRU
     } catch (e) {
       diagLog(`Error fetching app recents for ${appName}: ${e.message}`);
       return [];
@@ -5871,6 +5905,12 @@ app.whenReady().then(async () => {
   let lastShortcutRegistrationSignature = null;
   let lastShortcutTriggerAt = 0;
   let shortcutHoldActive = false;
+  let shortcutPressId = 0;
+  releaseHeldShortcut = () => {
+    if (!shortcutHoldActive) return;
+    shortcutHoldActive = false;
+    sendToOverlay("shortcut-release");
+  };
   let keyboardListener = null;
 
   function ensureKeyboardListener() {
@@ -5940,6 +5980,8 @@ app.whenReady().then(async () => {
     let shortcut = currentSettings.globalShortcut || "Alt+Z";
     openRadialFromShortcutRef = (source) => void openRadialFromShortcut(source);
     const openRadialFromShortcut = async (sourceShortcut) => {
+      /** Linux: a tap can be over before the game-mode check answers, and must not leave the wheel open. */
+      const pressId = ++shortcutPressId;
       diagLog(`${sourceShortcut} shortcut triggered`);
       const isHoldMode = cachedRadialFlags.shortcutTriggerMode === "hold";
       const now = Date.now();
@@ -5959,13 +6001,19 @@ app.whenReady().then(async () => {
       }
 
       lastShortcutTriggerAt = now;
-      const allowed = await shouldOpenMenu();
-      if (!allowed) return;
-
       if (isHoldMode) {
         shortcutHoldActive = true;
-        ensureKeyboardListener();
+        if (process.platform !== "linux") ensureKeyboardListener();
+        /** Under Wayland the helper watches the keyboard already and reports the release unasked. */
+        else if (!isWaylandNative) writeRadialMouseBlocker("HOTKEY_WATCH");
       }
+
+      const allowed = await shouldOpenMenu();
+      if (!allowed) {
+        if (pressId === shortcutPressId) shortcutHoldActive = false;
+        return;
+      }
+      if (isHoldMode && process.platform === "linux" && (pressId !== shortcutPressId || !shortcutHoldActive)) return;
 
       showMenuAtCursor("shortcut");
     };
@@ -7907,7 +7955,9 @@ const launchFailed = (error, details) => ({ ok: false, error, details });
  * always recognized whole.
  */
 const missingTargetFailure = (trimmedCommand, resolvedCommand, commandType) => {
-  if (process.platform !== "win32" || commandType === "url") return null;
+  if (commandType === "url") return null;
+  /** Elsewhere only a bare path can be probed: an `app` line belongs to the shell. */
+  if (process.platform !== "win32" && commandType !== "folder" && commandType !== "file") return null;
   const line = String(resolvedCommand || "").trim();
   if (!line) return null;
 
@@ -7926,7 +7976,7 @@ const missingTargetFailure = (trimmedCommand, resolvedCommand, commandType) => {
   } catch (e) {
     return null;
   }
-  if (!target || !/^[A-Za-z]:[\\/]/.test(target)) return null;
+  if (!target || !(process.platform === "win32" ? /^[A-Za-z]:[\\/]/.test(target) : path.isAbsolute(target))) return null;
 
   try {
     if (fs.existsSync(target)) return null;
@@ -8018,7 +8068,8 @@ const HIDDEN_COMMAND_WATCH_MS = 1500;
 const COMMAND_LINE_ENV = "ROVYL_COMMAND_LINE";
 
 const runTypedCommand = async (line, options = {}) => {
-  const shellKind = options?.commandShell === "cmd" ? "cmd" : "powershell";
+  const onLinux = process.platform === "linux";
+  const shellKind = onLinux ? "sh" : options?.commandShell === "cmd" ? "cmd" : "powershell";
   const hidden = options?.commandWindow === "hidden";
   const method = `command-${shellKind}`;
   const shown = line.length > 50 ? `${line.substring(0, 50)}...` : line;
@@ -8040,7 +8091,7 @@ const runTypedCommand = async (line, options = {}) => {
     let isDir = false;
     try {
       /** Same rule as `describeExecutionFailure`: a dead UNC share would freeze main on the probe. */
-      isDir = /^[A-Za-z]:[\\/]/.test(wanted) ? fs.statSync(wanted).isDirectory() : true;
+      isDir = onLinux || /^[A-Za-z]:[\\/]/.test(wanted) ? fs.statSync(wanted).isDirectory() : true;
     } catch (e) {
       isDir = false;
     }
@@ -8052,6 +8103,16 @@ const runTypedCommand = async (line, options = {}) => {
       });
     }
     cwd = wanted;
+  }
+
+  if (onLinux && !hidden) {
+    diagLog(`[Command] terminal in ${cwd}: ${line}`);
+    try {
+      await linuxDesktop.openTerminal(cwd, line);
+      return launchOk(method);
+    } catch (err) {
+      return failure(err.message, { errorCode: err.code ?? null });
+    }
   }
 
   const comspec = process.env.ComSpec || "cmd.exe";
@@ -8069,7 +8130,10 @@ const runTypedCommand = async (line, options = {}) => {
   let args;
   let verbatim = false;
   let env = process.env;
-  if (hidden && shellKind === "cmd") {
+  if (onLinux) {
+    exe = linuxDesktop.userShell();
+    args = ["-c", line];
+  } else if (hidden && shellKind === "cmd") {
     exe = comspec;
     args = ["/d", "/s", "/c", `"${line}"`];
     verbatim = true;
@@ -8102,6 +8166,8 @@ const runTypedCommand = async (line, options = {}) => {
         cwd,
         env,
         stdio: "ignore",
+        /** Its own session: a job left running must not end with Rovyl. */
+        detached: onLinux,
         windowsHide: true,
         windowsVerbatimArguments: verbatim,
       });
@@ -8581,9 +8647,16 @@ const runExecuteCommand = async (command, commandType, options = {}) => {
     
     if (finalCmds.length === 0) return;
     
+    const resolvedWd = extractTerminalWorkingDir(explicitWorkingDirectory) || extractTerminalWorkingDir(targetPath);
+    if (process.platform === "linux") {
+      for (const cmd of finalCmds) {
+        const terminal = await linuxDesktop.openTerminal(resolvedWd || os.homedir(), cmd);
+        diagLog(`  → [AutoCommands] ${terminal} in ${resolvedWd || os.homedir()}`);
+      }
+      return;
+    }
     const terminal = getPreferredTerminal();
     let workingDir = process.cwd();
-    const resolvedWd = extractTerminalWorkingDir(explicitWorkingDirectory) || extractTerminalWorkingDir(targetPath);
     if (resolvedWd) workingDir = resolvedWd;
 
     diagLog(`  → [AutoCommands] Starting execution of ${finalCmds.length} command(s) in ${workingDir}`);
@@ -8682,7 +8755,7 @@ const runExecuteCommand = async (command, commandType, options = {}) => {
         let onDisk = null;
         try {
           const target = String(resolvedCommand || "").trim().replace(/^"([\s\S]*)"$/, "$1");
-          if (/^[A-Za-z]:[\\/]/.test(target)) onDisk = fs.existsSync(target);
+          if (process.platform !== "win32" || /^[A-Za-z]:[\\/]/.test(target)) onDisk = fs.existsSync(target);
         } catch (e) {
           /* no opinion */
         }
@@ -9024,13 +9097,24 @@ function foregroundFocusAssetPath() {
   return isDev ? p : p.replace("app.asar", "app.asar.unpacked");
 }
 
+/**
+ * Which helper mode can name the active window here, or null. Wayland has no protocol for it, so
+ * only KDE answers; elsewhere on Wayland game mode cannot tell and the wheel opens as usual.
+ */
+const foregroundHelperMode = () => {
+  if (process.platform === "win32" || !isWaylandNative) return "foreground-focus";
+  return /kde/i.test(process.env.XDG_CURRENT_DESKTOP || "") ? "foreground-kwin" : null;
+};
+
 function ensureForegroundFocusHelper() {
-  if (process.platform !== "win32" || foregroundFocusHelper) return;
+  if (foregroundFocusHelper) return;
+  const mode = foregroundHelperMode();
+  const nativeHelper = mode && getNativeHelperExePath();
+  if (process.platform !== "win32" && !nativeHelper) return;
   foregroundFocusHelperReady = false;
-  const nativeHelper = getNativeHelperExePath();
   const child = nativeHelper
     ? (diagLog(`[Foreground] Spawning native helper: ${nativeHelper}`),
-       spawn(nativeHelper, ["foreground-focus"], { windowsHide: true }))
+       spawn(nativeHelper, [mode], { windowsHide: true }))
     : spawn(
         "powershell",
         ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "RemoteSigned", "-File", foregroundFocusAssetPath()],
@@ -9080,6 +9164,7 @@ function ensureForegroundFocusHelper() {
 }
 
 function writeForegroundFocus(hwnd) {
+  if (isWaylandNative) return; // no window ids there; the overlay takes focus when it is shown
   if (!foregroundFocusHelper || !foregroundFocusHelperReady || !foregroundFocusHelper.stdin?.writable) {
     pendingForegroundHwnd = hwnd;
     return;
@@ -9245,7 +9330,6 @@ function performIdleMemoryCleanup() {
  * wheel closed, not to bound normal operation.
  */
 function getForegroundSnapshotFast() {
-  if (process.platform !== "win32") return Promise.resolve(null);
   return new Promise((resolve) => {
     ensureForegroundFocusHelper();
     if (!foregroundFocusHelper || !foregroundFocusHelperReady || !foregroundFocusHelper.stdin?.writable) {

@@ -20,7 +20,7 @@ jobs:
         run: npm ci
 
       - name: Build prerequisites (gcc + X11 headers for the gesture helper)
-        run: sudo apt-get update && sudo apt-get install -y build-essential libx11-dev libxtst-dev libglib2.0-dev pkg-config
+        run: sudo apt-get update && sudo apt-get install -y build-essential libx11-dev libxtst-dev libglib2.0-dev pkg-config xvfb xdotool
 
       - name: Syntax checks (main process)
         run: |
@@ -41,7 +41,7 @@ jobs:
         run: |
           set -e
           for t in autostart linux-desktop upstream-review tray-menu radial-filter backdrop-dim icon-store \
-                   persistence-mirror i18n i18n-packs backend-i18n icon-keywords settings-layout screen-docks select-menu keyboard-nav page-title \
+                   persistence-mirror i18n i18n-packs backend-i18n icon-keywords settings-layout x11-gesture command-shortcut screen-docks select-menu keyboard-nav page-title \
                    fullscreen-bounds foreground-snapshot launch-result launch-failure \
                    file-shortcut persistence-normalize icon-map start-app-launch \
                    drop-shortcut mouse-trigger workspace-key number-launch \

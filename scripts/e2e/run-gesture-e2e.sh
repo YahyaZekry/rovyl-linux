@@ -159,6 +159,7 @@ echo "u 44" >&5; sleep 0.15
 echo "u 56" >&5; sleep 0.5
 HK1=$(grep -c "HOTKEY_PRESSED" "$TMP/helper.out" || true)
 [ "$HK1" -gt "$HK0" ] || fail "F: hotkey Alt+Z did not fire HOTKEY_PRESSED"
+grep -q "HOTKEY_RELEASED" "$TMP/helper.out" || fail "F: letting go of Alt+Z was not reported"
 
 # D: BLOCK + POS outside allowed -> swallowed (BTN_LEFT count unchanged)
 echo "BLOCK 100 100 500 400 0 0 1920 1080" >&3; sleep 0.4

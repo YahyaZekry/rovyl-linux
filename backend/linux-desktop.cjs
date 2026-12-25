@@ -12,13 +12,18 @@ const path = require("path");
 
 const APPS_SCHEME = "desktop:";
 
-/** XDG application directories, first match wins (priority order). */
-function applicationDirs() {
+/** XDG data directories plus the Flatpak and Snap exports, first match wins (priority order). */
+function dataDirs() {
   const home = os.homedir();
   const dataHome = process.env.XDG_DATA_HOME || path.join(home, ".local", "share");
-  const dataDirs = (process.env.XDG_DATA_DIRS || "/usr/local/share:/usr/share").split(":");
-  const dirs = [dataHome, ...dataDirs, "/var/lib/flatpak/exports", path.join(home, ".local/share/flatpak/exports")];
-  return dirs.filter(Boolean).map((d) => path.join(d, "applications"));
+  const systemDirs = (process.env.XDG_DATA_DIRS || "/usr/local/share:/usr/share").split(":");
+  const dirs = [dataHome, ...systemDirs, "/var/lib/flatpak/exports/share", path.join(dataHome, "flatpak/exports/share"),
+    "/var/lib/snapd/desktop"];
+  return [...new Set(dirs.filter(Boolean))];
+}
+
+function applicationDirs() {
+  return dataDirs().map((d) => path.join(d, "applications"));
 }
 
 /**
@@ -123,10 +128,10 @@ function resolveIconPath(iconValue) {
     theme && path.join(home, ".icons", theme),
     theme && path.join("/usr/share/icons", theme),
     path.join(home, ".icons", "hicolor"),
-    path.join(home, ".local/share/icons", "hicolor"),
+    ...dataDirs().map((dir) => path.join(dir, "icons", "hicolor")),
     "/usr/share/icons/hicolor",
   ].filter(Boolean);
-  const sizes = ["512x512", "256x256", "128x128", "96x96", "64x64", "48x48", "scalable"];
+  const sizes = ["512x512", "256x256", "192x192", "128x128", "96x96", "72x72", "64x64", "scalable", "48x48", "32x32"];
   for (const rootDir of iconRoots) {
     for (const size of sizes) {
       for (const ext of exts) {
@@ -182,66 +187,114 @@ async function launchDesktopId(desktopId) {
   return run("gtk-launch", [id]);
 }
 
-/** First present terminal emulator, in the order a desktop user would expect. */
-function detectTerminal() {
-  const candidates = [
-    "gnome-terminal",
-    "konsole",
-    "xfce4-terminal",
-    "kitty",
-    "alacritty",
-    "xterm",
-  ];
-  const pathDirs = (process.env.PATH || "").split(":");
-  for (const name of candidates) {
-    for (const dir of pathDirs) {
-      if (!dir) continue;
-      try {
-        fs.accessSync(path.join(dir, name), fs.constants.X_OK);
-        return name;
-      } catch (_) {}
-    }
+function findOnPath(name) {
+  for (const dir of (process.env.PATH || "").split(":")) {
+    if (!dir) continue;
+    const file = path.join(dir, name);
+    try {
+      fs.accessSync(file, fs.constants.X_OK);
+      return file;
+    } catch (_) {}
   }
   return null;
 }
 
-/** Open a terminal in `workingDir`, optionally running a command, Linux flavour. */
-function spawnTerminal(terminal, workingDir, command) {
+/**
+ * How each terminal is told where to start and what to run. `argv` is empty for a plain window.
+ * The command always travels as separate arguments, so no terminal gets to re-parse its quoting.
+ */
+const TERMINALS = {
+  konsole: (cwd, argv) => ["--workdir", cwd, ...(argv.length ? ["-e", ...argv] : [])],
+  ptyxis: (cwd, argv) => ["--new-window", `--working-directory=${cwd}`, ...(argv.length ? ["--", ...argv] : [])],
+  kgx: (cwd, argv) => [`--working-directory=${cwd}`, ...(argv.length ? ["--", ...argv] : [])],
+  "gnome-terminal": (cwd, argv) => [`--working-directory=${cwd}`, ...(argv.length ? ["--", ...argv] : [])],
+  "xfce4-terminal": (cwd, argv) => [`--working-directory=${cwd}`, ...(argv.length ? ["-x", ...argv] : [])],
+  "mate-terminal": (cwd, argv) => [`--working-directory=${cwd}`, ...(argv.length ? ["-x", ...argv] : [])],
+  ghostty: (cwd, argv) => [`--working-directory=${cwd}`, ...(argv.length ? ["-e", ...argv] : [])],
+  kitty: (cwd, argv) => ["--directory", cwd, ...argv],
+  alacritty: (cwd, argv) => ["--working-directory", cwd, ...(argv.length ? ["-e", ...argv] : [])],
+  foot: (cwd, argv) => [`--working-directory=${cwd}`, ...argv],
+  wezterm: (cwd, argv) => ["start", "--cwd", cwd, ...(argv.length ? ["--", ...argv] : [])],
+  "x-terminal-emulator": (_cwd, argv) => (argv.length ? ["-e", ...argv] : []),
+  xterm: (_cwd, argv) => (argv.length ? ["-e", ...argv] : []),
+};
+
+/** The terminal a desktop ships with, tried before the rest of the list. */
+const DESKTOP_TERMINALS = [
+  [/kde/i, ["konsole"]],
+  [/gnome|unity/i, ["ptyxis", "kgx", "gnome-terminal"]],
+  [/xfce/i, ["xfce4-terminal"]],
+  [/mate/i, ["mate-terminal"]],
+];
+
+/** `$TERMINAL` if we know how to drive it, then the desktop's own, then whatever is installed. */
+function detectTerminal() {
+  const desktop = process.env.XDG_CURRENT_DESKTOP || "";
+  const names = [
+    path.basename(process.env.TERMINAL || ""),
+    ...DESKTOP_TERMINALS.filter(([match]) => match.test(desktop)).flatMap(([, own]) => own),
+    ...Object.keys(TERMINALS),
+  ];
+  return names.find((name) => Object.hasOwn(TERMINALS, name) && findOnPath(name)) || null;
+}
+
+/** The user's own shell, so a typed line means what it means in their terminal. */
+function userShell() {
+  const shell = process.env.SHELL || "";
+  return path.isAbsolute(shell) && fs.existsSync(shell) ? shell : "/bin/sh";
+}
+
+/**
+ * Open a terminal in `cwd`, optionally running `line`, and leave a shell behind so the output can
+ * be read. Resolves once the terminal has started, or rejects with why it did not.
+ */
+function openTerminal(cwd, line = "") {
   const { spawn } = require("child_process");
-  const wd = String(workingDir || process.cwd());
-  const shLine = command
-    ? `cd '${wd.replace(/'/g, "'\\''")}' && ${command}; exec bash`
-    : null;
-  let args;
-  switch (terminal) {
-    case "gnome-terminal":
-      args = shLine ? ["--working-directory=" + wd, "--", "bash", "-c", shLine] : ["--working-directory=" + wd];
-      break;
-    case "konsole":
-      args = shLine ? ["--workdir", wd, "-e", "bash", "-c", shLine] : ["--workdir", wd];
-      break;
-    case "xfce4-terminal":
-      args = shLine ? ["--working-directory=" + wd, "-x", "bash", "-c", shLine] : ["--working-directory=" + wd];
-      break;
-    case "kitty":
-      args = shLine ? ["--directory", wd, "bash", "-c", shLine] : ["--directory", wd];
-      break;
-    case "alacritty":
-      args = shLine ? ["--working-directory", wd, "-e", "bash", "-c", shLine] : ["--working-directory", wd];
-      break;
-    case "xterm":
-    default:
-      args = shLine ? ["-e", "bash", "-c", shLine] : [];
-      break;
+  const terminal = detectTerminal();
+  if (!terminal) {
+    const error = new Error("No terminal found. Install one, or set $TERMINAL.");
+    error.code = "ENOENT";
+    return Promise.reject(error);
   }
+  const shell = userShell();
+  const argv = line.trim() ? [shell, "-c", `${line}\nexec "${shell}"`] : [];
+  return new Promise((resolve, reject) => {
+    const child = spawn(terminal, TERMINALS[terminal](cwd, argv), { cwd, detached: true, stdio: "ignore" });
+    child.once("error", reject);
+    child.once("spawn", () => {
+      child.unref();
+      resolve(terminal);
+    });
+  });
+}
+
+/**
+ * The command line behind a desktop entry, without the `%f`-style placeholders. Used to hand an
+ * editor a folder: `gio launch` has no way to add the new-window flags or arguments we need.
+ */
+function desktopExec(desktopId) {
+  const id = String(desktopId || "").replace(new RegExp(`^${APPS_SCHEME}`), "");
+  const file = findDesktopFile(id);
+  const exec = file ? parseDesktopFile(file)?.exec : "";
+  return String(exec || "").replace(/@@u?/g, "").replace(/%%/g, "\0").replace(/\s*%[a-zA-Z]/g, "").replace(/\0/g, "%")
+    .replace(/\s{2,}/g, " ").trim();
+}
+
+/** One argument for `/bin/sh`. Double quotes when they are enough: the wheel reads paths back out of them. */
+function quoteShellArg(value) {
+  const text = String(value);
+  return /["$`\\!\n]/.test(text) ? `'${text.replace(/'/g, "'\\''")}'` : `"${text}"`;
+}
+
+/** Where VS Code-family editors keep their profiles, Flatpak ones included. */
+function configRoots() {
+  const home = os.homedir();
+  const roots = [process.env.XDG_CONFIG_HOME || path.join(home, ".config")];
+  const flatpaks = path.join(home, ".var", "app");
   try {
-    const child = spawn(terminal, args, { detached: true, stdio: "ignore", cwd: wd });
-    child.on("error", () => {});
-    child.unref();
-    return true;
-  } catch (_) {
-    return false;
-  }
+    for (const entry of fs.readdirSync(flatpaks)) roots.push(path.join(flatpaks, entry, "config"));
+  } catch (_) {}
+  return roots;
 }
 
 module.exports = {
@@ -254,5 +307,9 @@ module.exports = {
   readIconDataUrl,
   launchDesktopId,
   detectTerminal,
-  spawnTerminal,
+  openTerminal,
+  userShell,
+  desktopExec,
+  quoteShellArg,
+  configRoots,
 };
