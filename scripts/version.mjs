@@ -53,7 +53,9 @@ if (!latest) fail('no released version found on origin.');
 if (compare(version, latest) < 0) fail(`${version} is older than the released ${latest}.`);
 if (compare(version, latest) === 0) {
   if (process.argv.includes('--release')) fail(`${version} is already released. Run \`npm version minor --no-git-tag-version\` first.`);
-  const changed = git('diff', '--name-only', `v${latest}`, 'HEAD', '--', 'src', 'backend', 'resources', 'package.json').trim();
+  /** Fetched rather than read from the clone, which may lack the tag or hold upstream's of the same name. */
+  git('fetch', '--quiet', '--no-tags', 'origin', `refs/tags/v${latest}`);
+  const changed = git('diff', '--name-only', 'FETCH_HEAD', 'HEAD', '--', 'src', 'backend', 'resources', 'package.json').trim();
   if (changed) {
     fail(`the app changed since ${latest} but still calls itself ${latest}. `
       + `Run \`npm version patch --no-git-tag-version\` (or minor) and commit.\n${changed}`);
