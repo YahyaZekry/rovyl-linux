@@ -136,3 +136,10 @@ Tested: built app on a private X display (settings, wheel, Arabic), `x11-gesture
 ### 2026-12-25 — Wheel themes
 
 Added six themes, custom tile/icon/highlight colors, tile shapes, glass, gradient, a color per shortcut and a highlight taken from the workspace. `src/utils/wheelLook.ts` resolves all of it for the wheel and the preview; a theme only writes three colors into the config, nothing stores its name. Glass is transparency without blur, because an app cannot blur the desktop behind its window. Workspace files accept a shortcut `color` and Linux `iconFile` paths. Removed the Windows icon libraries and the Windows wording that was still in the shortcut editor, and an unused outdated copy of the gesture helper in `resources/bin`.
+
+
+### 2026-12-25 — Version 1.20.0, release workflow, testers, Rust plan
+
+The app had changed a lot while still calling itself 1.17.2, which the user rightly objected to. The version is 1.20.0 (upstream used 1.18 and 1.19), `scripts/version.mjs` makes Tests fail if it happens again, and `release.yml` publishes in one step. The AUR job is now started by the build job, because a workflow started with GITHUB_TOKEN does not start others through tags.
+
+The README and pinned issue #7 say plainly that only Garuda with KDE Wayland has been tested by a person, and ask for reports. The bug form pointed at a log path that no longer exists; it is `~/.rovyl/diagnostic.log`. Wrote `rust-plan.md`; no Rust work was started.

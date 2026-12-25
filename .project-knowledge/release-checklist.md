@@ -69,9 +69,9 @@ On 2026-11-10 the user explicitly corrected the intended behavior: manual launch
 
 ## Publish after acceptance
 
-1. For the next release, bump package.json and package-lock.json together and commit the accepted release state.
-2. Tag that commit and push to GitHub. The Linux builds workflow packages and attaches AppImage/deb assets to the release.
-3. Verify the release assets and the subsequent AUR publish run; confirm the AUR version and source checksum.
+1. Bump in the pull request with `npm version minor --no-git-tag-version` (or `patch`); Tests fail if this is forgotten.
+2. With Tests green on `main`, run `gh workflow run release.yml` (`-f dry_run=true` only checks).
+3. Verify the release assets and the AUR publish run; confirm the AUR version and checksum.
 4. GitLab contents are synchronized through the connected GitLab (Beta) account; verify matching file trees after each connector sync. Main commit IDs differ because GitLab creates its own sync commit. Terminal Git push access remains unavailable; no additional key setup is needed for connector-based updates.
 
 ## Upstream integration scope

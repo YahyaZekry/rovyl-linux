@@ -43,12 +43,12 @@ body:
     id: install
     attributes:
       label: Install type
-      placeholder: "AppImage / deb / built from source"
+      placeholder: "AUR / deb / AppImage / built from source"
   - type: textarea
     id: logs
     attributes:
       label: Diagnostic log
-      description: Attach `~/.zenith-radial-menu/diagnostic.log` (the tail is usually enough).
+      description: Attach `~/.rovyl/diagnostic.log` (the tail is usually enough).
   - type: checkboxes
     id: checks
     attributes:

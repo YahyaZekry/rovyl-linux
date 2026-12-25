@@ -18,4 +18,4 @@ body:
     attributes:
       label: Wayland note
       options:
-        - label: I understand Wayland has hard limits (no cursor position outside the app, no taskbar hiding, no fullscreen overlay) — see the README's Known limitations.
+        - label: I understand Wayland has hard limits (no cursor position outside the app, no taskbar hiding, no fullscreen overlay) — see Desktop support in the README.

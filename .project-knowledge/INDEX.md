@@ -1,9 +1,9 @@
 # Rovyl — Knowledge Index
 
-> Last updated: 2026-11-13 (current desktop confirmed; multiple monitors and scaling still untested)
+> Last updated: 2026-12-25 (1.20.0: upstream 1.19 merged, themes, release workflow)
 > Status: Active
 > Stack: Electron 44.3.0 + React 18 + TypeScript + Vite 8 + Tailwind 4 (main process: plain CJS JS)
-> Current goal: verify quiet startup and remaining display combinations; latest KDE placement/Area fix user-confirmed. Full upstream integration remains incomplete. v1.17.2 is live on GitHub and AUR; Chaotic-AUR acceptance remains pending
+> Current goal: collect test reports from desktops other than KDE Wayland; Chaotic-AUR acceptance is pending. Upstream's Electron line is fully merged. Rust is planned, not started (`rust-plan.md`).
 
 ## What This Project Does
 
@@ -26,6 +26,7 @@ a native Linux input helper; upstream Windows-native changes are reviewed for se
 | `components.md` | Renderer component inventory | Adding/changing UI |
 | `roadmap.md` | Linux maintenance plan, known bugs, TODO ids | Starting any task — pre-flight check |
 | `release-checklist.md` | Proposed maintenance release, verified CI and remaining acceptance | Preparing or publishing the next Linux release |
+| `rust-plan.md` | Phased plan for a native Rust version (not started) | Before any Rust work |
 | `history.md` | Decisions, past fixes, removals | Debugging, reviewing why code is the way it is |
 | `sessions.md` | Session log | Reviewing work history |
 

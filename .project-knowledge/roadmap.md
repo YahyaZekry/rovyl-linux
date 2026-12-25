@@ -9,7 +9,7 @@ Maintain the Linux Electron app independently of upstream's Windows-native rewri
 
 1. User confirmed quiet startup and current desktop behavior on 2026-11-13; keep multi-monitor and scaling acceptance open.
 2. Upstream is merged through `8d0ecd3`, the end of its Electron line (1.19 plus Japanese). Everything after it is the Windows-only Rust rewrite and stays out; the weekly workflow only reports it.
-3. v1.17.2 is published on GitHub and AUR; monitor Chaotic-AUR triage and test the display combinations listed below.
+3. Only Garuda with KDE Plasma 6 on Wayland is tested by a person. Reports from other desktops are collected in issue #7; the display combinations listed below are still open. Monitor Chaotic-AUR triage (#4539).
 4. Keep deb udev/postinst polish and Windows compatibility checks separate from this Linux release.
 
 **Recently shipped:** v1.16 upstream merge (by hand); Linux system dock with live readings
@@ -51,4 +51,4 @@ taskbar icon fix; two-sided calibration + double-click option; settings category
 
 ## Planned Features
 
-- (none committed)
+- Native Rust version, wheel first: `rust-plan.md`. Planned only; needs the maintainer's go-ahead.
