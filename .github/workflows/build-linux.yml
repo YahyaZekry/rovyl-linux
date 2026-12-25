@@ -75,6 +75,69 @@ jobs:
           path: build-out/Rovyl-*.deb
           if-no-files-found: error
 
+  # Built on the oldest glibc we support, so one file runs on Fedora, openSUSE and RHEL 9 alike.
+  rpm:
+    name: rpm
+    runs-on: ubuntu-latest
+    container: almalinux:9
+    steps:
+      - name: Toolchain
+        run: dnf install -y git gcc make rpm-build libX11-devel libXtst-devel glib2-devel pkgconf-pkg-config xz tar libxcrypt-compat
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build (renderer + native helper)
+        run: npm run build
+
+      - name: Package rpm
+        run: npx electron-builder --linux rpm --publish never
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rovyl-rpm
+          path: build-out/Rovyl-*.rpm
+          if-no-files-found: error
+
+  rpm-install:
+    name: rpm installs (${{ matrix.image }})
+    needs: rpm
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: fedora:latest
+            install: dnf install -y ./Rovyl-*.rpm
+          - image: opensuse/tumbleweed
+            install: zypper --non-interactive install --allow-unsigned-rpm ./Rovyl-*.rpm
+    steps:
+      - name: Tools for the artifact action
+        run: command -v tar gzip || zypper --non-interactive install tar gzip || dnf install -y tar gzip
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: Rovyl-rpm
+
+      - name: Install it the way the README says
+        run: ${{ matrix.install }}
+
+      - name: Everything it links to is there
+        run: |
+          H=/opt/Rovyl/resources/app.asar.unpacked/backend/rovyl-helper-linux
+          test -x /opt/Rovyl/rovyl && test -x "$H" && test -f /usr/share/applications/rovyl.desktop
+          ldd /opt/Rovyl/rovyl "$H" | tee /tmp/ldd
+          ! grep 'not found' /tmp/ldd
+
   appimage:
     name: AppImage
     runs-on: ubuntu-latest
@@ -107,7 +170,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [deb, appimage]
+    needs: [deb, appimage, rpm-install]
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts

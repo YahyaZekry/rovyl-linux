@@ -1,7 +1,7 @@
 {
   "name": "rovyl",
   "private": true,
-  "version": "1.20.0",
+  "version": "1.20.1",
   "main": "backend/electron-main.js",
   "author": "HenryCa",
   "description": "Rovyl radial launcher",
@@ -186,6 +186,11 @@
       "category": "Utility",
       "artifactName": "${productName}-${version}-linux.${ext}",
       "maintainer": "YahyaZekry <YahyaZekry@users.noreply.github.com>"
+    },
+    "rpm": {
+      "fpm": [
+        "--rpm-rpmbuild-define=_build_id_links none"
+      ]
     }
   },
   "engines": {
