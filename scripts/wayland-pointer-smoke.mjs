@@ -76,7 +76,7 @@ let targetReads = 0;
 const openStart = source.indexOf('function showMenuAtCursor(');
 const openEnd = source.indexOf('\n}', openStart) + 2;
 const opening = vm.createContext({
-  ensureOverlayWindow:async()=>({isDestroyed:()=>false}),cancelIdleMemoryCleanup:()=>{},
+  ensureOverlayWindow:async()=>({isDestroyed:()=>false}),cancelIdleMemoryCleanup:()=>{},cancelOverlayClearRestore:()=>{},
   isWaylandNative:true,radialOpensAtCursor:true,radialFollowsCursorMonitor:true,
   queryWaylandCursor:()=>new Promise(resolve=>{answer=resolve;}),waylandCursorPoint:null,
   radialTargetDisplay:()=>{targetReads++;throw new Error('cancelled gesture must not open');},

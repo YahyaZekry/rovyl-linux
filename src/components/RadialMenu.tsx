@@ -4,7 +4,7 @@ import { getIcon } from '../iconMap';
 import { CornerUpLeft } from 'lucide-react';
 import { SmartIcon } from './SmartIcon';
 import { RovylLogo } from './RovylLogo';
-import { uiString } from '../strings';
+import { formatWheelString, type WheelStrings } from '../i18n/wheel';
 import {
   HUD_STATUS_HEIGHT,
   RadialHud,
@@ -127,11 +127,11 @@ function sameRadialLevel(a: AppItem[], b: AppItem[]): boolean {
 }
 
 /** When "recent folders" is enabled but MRU fetch is empty or fails, show one explicit slice — never auto-launch the parent IDE. */
-function buildRecentsEmptyFallback(parent: AppItem): AppItem[] {
+function buildRecentsEmptyFallback(parent: AppItem, label: string): AppItem[] {
   return [
     {
       id: `${parent.id}__recents-empty-fallback`,
-      label: uiString('menu.recents_fallback'),
+      label,
       command: parent.command,
       commandType: parent.commandType || 'app',
       iconName: parent.iconName || 'AppWindow',
@@ -250,6 +250,8 @@ interface RadialMenuProps {
   onClose: (selectedId: string | null, selectedApp?: AppItem | null) => void;
   apps: AppItem[];
   config: UIConfig;
+  /** The wheel's own strings for the configured language — see `src/i18n/wheel`. */
+  strings: WheelStrings;
   triggerSource?: 'mmb' | 'mmb-click' | 'shortcut';
   /**
    * Where this window's top-left corner is on screen, as main reported it when it opened the wheel.
@@ -412,11 +414,11 @@ const PARK_STRAY_MARGIN_PX = 140;
  * the launcher being slow.
  */
 const LAUNCH_ECHO_MS = 520;
-/** `performanceMode` shortens everything else on the wheel; the echo follows the same rule. */
-const LAUNCH_ECHO_FAST_MS = 340;
 
 interface RadialMenuItemProps {
   app: AppItem;
+  /** Announced while an icon is still being extracted — the wheel's pack, passed down. */
+  fetchingIconLabel: string;
   index: number;
   isActive: boolean;
   /** Circular distance in slices from the aimed one; `null` while nothing is aimed. */
@@ -829,6 +831,7 @@ RadialSectors.displayName = 'RadialSectors';
 
 const RadialMenuItem = React.memo(({
   app,
+  fetchingIconLabel,
   index,
   isActive,
   angularDistance,
@@ -1157,7 +1160,7 @@ const RadialMenuItem = React.memo(({
                 <span
                   className="absolute inset-0 flex items-center justify-center"
                   style={{ background: 'rgba(6,7,9,0.72)' }}
-                  aria-label="Fetching icon"
+                  aria-label={fetchingIconLabel}
                 >
                   <span
                     className="rounded-full border-2 border-white/15 border-t-white/70 animate-spin"
@@ -1289,6 +1292,7 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
   systemStatus,
   apps,
   config,
+  strings,
   triggerSource = 'shortcut',
   windowOrigin = null,
   onWorkspaceSwitch,
@@ -1479,7 +1483,6 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
   const [launchEcho, setLaunchEcho] = useState<{ index: number; key: number } | null>(null);
   const launchEchoTimerRef = useRef<number | null>(null);
   const launchEchoSeqRef = useRef(0);
-  const launchEchoMs = config.performanceMode ? LAUNCH_ECHO_FAST_MS : LAUNCH_ECHO_MS;
 
   /**
    * The `onClose` the rest of the file uses. Confirming a launchable target now draws the echo and
@@ -1541,9 +1544,9 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
         /** Cleared BEFORE dispatching: the `isOpen` effect that follows has nothing left to cancel. */
         launchEchoTimerRef.current = null;
         fireNow();
-      }, launchEchoMs);
+      }, LAUNCH_ECHO_MS);
     },
-    [onCloseNow, cancelDwell, launchEchoMs, dismissWithAnimation],
+    [onCloseNow, cancelDwell, dismissWithAnimation],
   );
 
   /**
@@ -1793,7 +1796,13 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
    * hub-scroll slides between them. */
   const rootIsPicker = enabledWorkspaceCount(config) > 1
     && (config.workspaceRootMode ?? 'launcher') === 'launcher';
-  const centerLabel = !isRoot ? uiString('menu.back') : (config.centerButton?.label || uiString('menu.center'));
+  const centerLabel = !isRoot ? strings.menuBack : (config.centerButton?.label || strings.menuCenter);
+  /**
+   * The hint names a key, so the sentence is one string with one `%s` rather than a pair of halves:
+   * English puts the key near the end and Japanese puts it in the middle, and a before/after pair
+   * would have made that untranslatable.
+   */
+  const directionHintParts = React.useMemo(() => strings.menuDirectionHint.split('%s'), [strings]);
 
 
   // Reset state when menu opens.
@@ -2637,7 +2646,7 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
                 setActiveIndex(null);
               } else if (selectedItem.hasRecents) {
                 setIsLoadingRecents(false);
-                const fallback = buildRecentsEmptyFallback(selectedItem);
+                const fallback = buildRecentsEmptyFallback(selectedItem, strings.menuRecentsFallback);
                 setFolderStack([...folderStack, { label: selectedItem.label, apps: fallback }]);
                 setCurrentLevelApps(fallback);
                 setHasMoved(false);
@@ -2648,7 +2657,7 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
             }).catch(() => {
               setIsLoadingRecents(false);
               if (selectedItem.hasRecents) {
-                const fallback = buildRecentsEmptyFallback(selectedItem);
+                const fallback = buildRecentsEmptyFallback(selectedItem, strings.menuRecentsFallback);
                 setFolderStack([...folderStack, { label: selectedItem.label, apps: fallback }]);
                 setCurrentLevelApps(fallback);
                 setHasMoved(false);
@@ -3142,7 +3151,7 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
                   setActiveIndex(null);
                 } else if (selectedItem.hasRecents) {
                   setIsLoadingRecents(false);
-                  const fallback = buildRecentsEmptyFallback(selectedItem);
+                  const fallback = buildRecentsEmptyFallback(selectedItem, strings.menuRecentsFallback);
                   setFolderStack(prev => [...prev, { label: selectedItem.label, apps: fallback }]);
                   setCurrentLevelApps(fallback);
                   setHasMoved(false);
@@ -3153,7 +3162,7 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
               }).catch(() => {
                 setIsLoadingRecents(false);
                 if (selectedItem.hasRecents) {
-                  const fallback = buildRecentsEmptyFallback(selectedItem);
+                  const fallback = buildRecentsEmptyFallback(selectedItem, strings.menuRecentsFallback);
                   setFolderStack(prev => [...prev, { label: selectedItem.label, apps: fallback }]);
                   setCurrentLevelApps(fallback);
                   setHasMoved(false);
@@ -3256,8 +3265,8 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
       });
     }
 
-    // Real Weather Logic (wttr.in) with 10-minute cache (disabled if strictOfflineMode)
-    if (config.showWeather && !config.strictOfflineMode) {
+    // Real Weather Logic (wttr.in) with 10-minute cache
+    if (config.showWeather) {
       const loc = config.weatherLocation || '';
       const now = Date.now();
       const cacheValid = weatherCache.data &&
@@ -3358,7 +3367,7 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
             setActiveIndex(null);
           } else if (app.hasRecents) {
             setIsLoadingRecents(false);
-            const fallback = buildRecentsEmptyFallback(app);
+            const fallback = buildRecentsEmptyFallback(app, strings.menuRecentsFallback);
             setFolderStack(prev => [...prev, { label: app.label, apps: fallback }]);
             setCurrentLevelApps(fallback);
             setHasMoved(false);
@@ -3369,7 +3378,7 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
         }).catch(() => {
           setIsLoadingRecents(false);
           if (app.hasRecents) {
-            const fallback = buildRecentsEmptyFallback(app);
+            const fallback = buildRecentsEmptyFallback(app, strings.menuRecentsFallback);
             setFolderStack(prev => [...prev, { label: app.label, apps: fallback }]);
             setCurrentLevelApps(fallback);
             setHasMoved(false);
@@ -3602,7 +3611,7 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
   const centerFired = launchEcho?.index === -1;
   /** The scrim lifts across the echo: the wave ends over the bare desktop, with no cut. */
   const echoStyle = echoActive
-    ? ({ ['--zn-echo-ms' as string]: `${launchEchoMs}ms` } as React.CSSProperties)
+    ? ({ ['--zn-echo-ms' as string]: `${LAUNCH_ECHO_MS}ms` } as React.CSSProperties)
     : null;
 
 
@@ -3733,7 +3742,7 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
   return (
     <div
       data-zenith-radial-modal="true"
-      className={`fixed inset-0 z-[70] ${config.performanceMode ? 'zn-radial--fast' : ''} ${isOpen && !isExiting ? '' : 'zn-radial--closing'} ${directionMode ? 'zn-radial--nocursor' : ''}`}
+      className={`fixed inset-0 z-[70] ${isOpen && !isExiting ? '' : 'zn-radial--closing'} ${directionMode ? 'zn-radial--nocursor' : ''}`}
       style={{
         visibility: (isOpen || isExiting) ? 'visible' : 'hidden',
         pointerEvents: (isOpen && !isExiting) ? 'auto' : 'none',
@@ -3774,6 +3783,8 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
               isOpen={isOpen && !isExiting && bloom && !echoActive}
               corner={settingsCorner}
               dodgeBy={gearDodge}
+              openLabel={strings.hudOpenSettings}
+              openTitle={strings.hudSettingsTitle}
               onOpen={onOpenSettings!}
             />
           )}
@@ -3815,8 +3826,11 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
               <span className="zn-radial-filter-query">{typeAhead}</span>
               <span className="zn-radial-filter-count">
                 {currentLevelApps.length === 0
-                  ? 'no matches'
-                  : `${currentLevelApps.length} of ${rawLevelApps.length}`}
+                  ? strings.menuNoMatches
+                  : formatWheelString(strings.menuFilterCount, {
+                      shown: currentLevelApps.length,
+                      total: rawLevelApps.length,
+                    })}
               </span>
             </div>
           )}
@@ -3830,8 +3844,8 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
             <div className="zn-radial-filter is-notice" role="status" aria-live="polite">
               <span className="zn-radial-filter-count">
                 {discoveryPhase === 'scanning'
-                  ? 'Looking through your Start menu…'
-                  : 'Your apps are on their way — this wheel fills itself in a moment.'}
+                  ? strings.menuDiscoveryScanning
+                  : strings.menuDiscoveryPending}
               </span>
             </div>
           )}
@@ -3854,7 +3868,7 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
           {directionHintVisible && (
             <div className="zn-radial-filter is-hint" role="note">
               <span className="zn-radial-filter-count">
-                Push toward a target to open it — or press <kbd>Esc</kbd> to close the wheel.
+                {directionHintParts[0]}<kbd>Esc</kbd>{directionHintParts[1] ?? ''}
               </span>
             </div>
           )}
@@ -3948,7 +3962,7 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
                     height: `${hubDiameter + 6}px`,
                     borderRadius: '50%',
                     border: `2px solid ${radialHoverColor}`,
-                    ['--zn-echo-ms' as string]: `${launchEchoMs}ms`,
+                    ['--zn-echo-ms' as string]: `${LAUNCH_ECHO_MS}ms`,
                   }}
                   aria-hidden
                 />
@@ -3959,7 +3973,7 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
                     height: `${hubDiameter + 6}px`,
                     borderRadius: '50%',
                     border: `2px solid ${radialHoverColor}`,
-                    ['--zn-echo-ms' as string]: `${launchEchoMs}ms`,
+                    ['--zn-echo-ms' as string]: `${LAUNCH_ECHO_MS}ms`,
                   }}
                   aria-hidden
                 />
@@ -4006,7 +4020,7 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
                 ['--zn-op' as string]: echoActive && !centerFired ? 0 : bloom && !isExiting ? 1 : 0,
                 ['--zn-dur' as string]: isExiting ? '120ms' : '160ms',
                 ...(echoActive && !centerFired ? { ['--zn-dur-op' as string]: '140ms' } : null),
-                ...(centerFired ? { ['--zn-echo-ms' as string]: `${launchEchoMs}ms` } : null),
+                ...(centerFired ? { ['--zn-echo-ms' as string]: `${LAUNCH_ECHO_MS}ms` } : null),
               }}
               onMouseDown={(e) => e.stopPropagation()}
               onMouseUp={(e) => e.stopPropagation()}
@@ -4113,10 +4127,11 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
                   onMouseUp={(e) => e.stopPropagation()}
                   onClick={(e) => {
                     e.stopPropagation();
-                    window.electron?.installUpdateNow?.();
+                    /** Pressed on the wheel, not in a window: the new version comes back in the tray. */
+                    window.electron?.installUpdateNow?.('tray');
                   }}
-                  aria-label="Restart to update"
-                  title="Restart to update"
+                  aria-label={strings.menuRestartToUpdate}
+                  title={strings.menuRestartToUpdate}
                 >
                   <svg viewBox="0 0 24 24" fill="none" style={{ display: 'block', width: '100%', height: '100%' }}>
                     <path
@@ -4176,7 +4191,7 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
                   className="text-[10px] leading-none text-white/45 px-1.5 py-1 rounded-[5px]"
                   style={{ background: 'rgba(255,255,255,0.09)' }}
                 >
-                  {isRoot ? centerLabel : uiString('menu.back')}
+                  {isRoot ? centerLabel : strings.menuBack}
                 </span>
               </div>
             </div>
@@ -4228,6 +4243,7 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
                   <RadialMenuItem
                     key={`${app.id}-${folderStack.length}-${index}`}
                     app={app}
+                    fetchingIconLabel={strings.menuFetchingIcon}
                     index={index}
                     isActive={isActive}
                     angularDistance={angularDistance}
@@ -4247,7 +4263,7 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
                     dwellKey={dwellTick && dwellTick.index === index ? dwellTick.key : undefined}
                     /** Outside the echo it is `undefined` across the whole wheel — no tile loses its memo over this. */
                     echo={launchEcho ? (launchEcho.index === index ? 'fired' : 'faded') : undefined}
-                    echoMs={launchEcho ? launchEchoMs : undefined}
+                    echoMs={launchEcho ? LAUNCH_ECHO_MS : undefined}
                     onClick={handleAppClick}
                   />
                 );

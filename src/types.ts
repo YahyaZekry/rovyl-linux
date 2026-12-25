@@ -230,8 +230,6 @@ export interface UIConfig {
    * chose a POINT, which is the part that is gone.
    */
   fixedPosition: boolean;
-  /** Strict offline mode disables all external internet requests (weather, remote favicons, updates). */
-  strictOfflineMode?: boolean;
   /**
    * Which monitor the wheel is born on.
    * 'primary' — always the main screen, wherever the hand is (default, and what shipped).
@@ -480,7 +478,6 @@ export interface UIConfig {
    */
   mouseTriggerButton?: string;
   language: "en" | "ar" | "pt" | "es" | "fr" | "de" | "it" | "ja" | "zh" | "ko" | "ru";
-  performanceMode: boolean; // New: Strict performance mode for zero-lag
   /**
    * Start Menu discovery already ran or Main was saved with custom apps — do not import shortcuts again at startup.
    * Persisted in config-v2.json (localStorage can be cleared after a reboot).
@@ -558,10 +555,13 @@ export interface ElectronAPI {
     code?: string;
     error?: string;
   }>;
-  installUpdateNow?: () => void;
+  /** `reopen`: where the new version comes back — the tray, or the Settings window (default). */
+  installUpdateNow?: (reopen?: 'tray' | 'window') => void;
   wasOpenedAtLogin?: () => Promise<boolean>;
   /** Resolved in the preload, so the very first render already knows — a login start stays in the tray. */
   openedAtLogin?: boolean;
+  /** Login start, or the reopen after an update started from the tray: Settings stays closed. */
+  startInTray?: boolean;
   /** The main confirms the app really has an IDE profile with an MRU (do not guess by name). */
   appSupportsRecents?: (appName: string, appCommand: string) => Promise<boolean>;
   /** Real pointer position while the wheel is open (Wayland has no global cursor query). */
@@ -603,6 +603,8 @@ export interface ElectronAPI {
    * and conflating them is exactly what made one HWND serve two jobs in the first place.
    */
   closeRadial?: () => void;
+  /** The overlay has painted the wheel away, so the window main parked on the close can come back. */
+  notifyRadialCleared?: () => void;
   /** Main took the overlay down without being asked (game mode, quit, a gesture that never landed). */
   onRadialHidden?: (callback: () => void) => () => void;
   /** The config file changed on disk; the payload is the whole blob, as `getFullConfig` returns it. */
