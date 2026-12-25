@@ -1,12 +1,7 @@
 name: Publish to AUR
 
 on:
-  # Releases here are created by softprops/action-gh-release with GITHUB_TOKEN, and
-  # events raised by GITHUB_TOKEN do not trigger other workflows — so `release:
-  # published` never fires. Watch the Linux build finish instead, and act only on tags.
-  workflow_run:
-    workflows: ["Linux builds"]
-    types: [completed]
+  # Started by "Linux builds" once the release exists, or by hand to publish a new pkgrel.
   workflow_dispatch:
     inputs:
       tag:
@@ -20,11 +15,6 @@ on:
 jobs:
   aur:
     name: Update rovyl-bin on AUR
-    # Tag runs only; the branch runs of "Linux builds" have nothing to publish.
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       startsWith(github.event.workflow_run.head_branch, 'v'))
     runs-on: ubuntu-latest
     container: archlinux:base-devel
     steps:
@@ -35,11 +25,10 @@ jobs:
 
       - name: Download AppImage from release
         env:
-          RUN_TAG: ${{ github.event.workflow_run.head_branch }}
           INPUT_TAG: ${{ inputs.tag }}
           INPUT_PKGREL: ${{ inputs.pkgrel }}
         run: |
-          TAG="${INPUT_TAG:-$RUN_TAG}"
+          TAG="$INPUT_TAG"
           if [[ ! "$TAG" =~ ^v[0-9] ]]; then
             echo "::error::Not a version tag: '$TAG'"
             exit 1

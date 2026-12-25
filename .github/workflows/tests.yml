@@ -10,6 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the version check compares with the last release
 
       - uses: actions/setup-node@v4
         with:
@@ -21,6 +23,9 @@ jobs:
 
       - name: Build prerequisites (gcc + X11 headers for the gesture helper)
         run: sudo apt-get update && sudo apt-get install -y build-essential libx11-dev libxtst-dev libglib2.0-dev pkg-config xvfb xdotool
+
+      - name: Version number
+        run: node scripts/version.mjs
 
       - name: Syntax checks (main process)
         run: |

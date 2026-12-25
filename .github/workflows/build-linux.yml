@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 jobs:
   deb:
@@ -115,8 +116,16 @@ jobs:
           merge-multiple: true
           path: dist-artifacts
 
+      - name: The tag matches the version inside the package
+        run: test -f "dist-artifacts/Rovyl-${GITHUB_REF_NAME#v}-linux.AppImage"
+
       - name: Attach to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: dist-artifacts/*
           generate_release_notes: true
+
+      - name: Start the AUR update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run aur-publish.yml -R "$GITHUB_REPOSITORY" --ref main -f tag="$GITHUB_REF_NAME"

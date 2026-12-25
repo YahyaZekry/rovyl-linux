@@ -1,7 +1,7 @@
 {
   "name": "rovyl",
   "private": true,
-  "version": "1.17.2",
+  "version": "1.20.0",
   "main": "backend/electron-main.js",
   "author": "HenryCa",
   "description": "Rovyl radial launcher",
@@ -10,6 +10,7 @@
     "url": "https://github.com/YahyaZekry/rovyl-linux.git"
   },
   "scripts": {
+    "version": "node scripts/version.mjs --sync",
     "dev": "vite",
     "postinstall": "node scripts/brand-dev-electron.cjs --quiet",
     "brand:electron": "node scripts/brand-dev-electron.cjs",
