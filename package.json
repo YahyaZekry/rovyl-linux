@@ -1,7 +1,7 @@
 {
   "name": "rovyl",
   "private": true,
-  "version": "1.20.0",
+  "version": "1.20.1",
   "main": "backend/electron-main.js",
   "author": "HenryCa",
   "description": "Rovyl radial launcher",
@@ -186,6 +186,24 @@
       "category": "Utility",
       "artifactName": "${productName}-${version}-linux.${ext}",
       "maintainer": "YahyaZekry <YahyaZekry@users.noreply.github.com>"
+    },
+    "rpm": {
+      "depends": [
+        "libgtk-3.so.0()(64bit)",
+        "libnotify.so.4()(64bit)",
+        "libnss3.so()(64bit)",
+        "libasound.so.2()(64bit)",
+        "libgbm.so.1()(64bit)",
+        "libatspi.so.0()(64bit)",
+        "libuuid.so.1()(64bit)",
+        "libX11.so.6()(64bit)",
+        "libXtst.so.6()(64bit)",
+        "libgio-2.0.so.0()(64bit)",
+        "xdg-utils"
+      ],
+      "fpm": [
+        "--rpm-rpmbuild-define=_build_id_links none"
+      ]
     }
   },
   "engines": {

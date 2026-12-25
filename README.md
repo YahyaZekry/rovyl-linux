@@ -62,6 +62,13 @@ paru -S rovyl-bin
 sudo apt install ./Rovyl-*.deb
 ```
 
+**Fedora and openSUSE:** download the `.rpm` from the same page (Rovyl 1.20.1 or newer), then:
+
+```bash
+sudo dnf install ./Rovyl-*.rpm                              # Fedora
+sudo zypper install --allow-unsigned-rpm ./Rovyl-*.rpm      # openSUSE
+```
+
 **Any other distro**, with the AppImage from the same page:
 
 ```bash

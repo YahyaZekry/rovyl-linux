@@ -143,3 +143,12 @@ Added six themes, custom tile/icon/highlight colors, tile shapes, glass, gradien
 The app had changed a lot while still calling itself 1.17.2, which the user rightly objected to. The version is 1.20.0 (upstream used 1.18 and 1.19), `scripts/version.mjs` makes Tests fail if it happens again, and `release.yml` publishes in one step. The AUR job is now started by the build job, because a workflow started with GITHUB_TOKEN does not start others through tags.
 
 The README and pinned issue #7 say plainly that only Garuda with KDE Wayland has been tested by a person, and ask for reports. The bug form pointed at a log path that no longer exists; it is `~/.rovyl/diagnostic.log`. Wrote `rust-plan.md`; no Rust work was started.
+
+
+### 2026-12-25 — RPM package; no Flathub or Snap
+
+`build-linux.yml` now builds one `.rpm` on AlmaLinux 9 (oldest glibc) and installs it on Fedora and openSUSE Tumbleweed before a release can happen. Its dependencies are library names, because package names differ (`libuuid` does not exist on openSUSE). Installing and linking is tested, using the app on those distros is not. Ships with 1.20.1.
+
+Flathub and Snap were considered and declined: Rovyl grabs input devices and launches host programs. Flathub excludes host-dependent apps and forbids AI-written manifests and AI-opened submissions; Snap would need classic confinement, whose accepted categories do not include launchers. A Fedora COPR repository is the next possible step and needs a Fedora account.
+
+GitHub shows the fork as "50 commits behind". All 50 start at `73ea64b`, upstream's Windows-only Rust rewrite. This is expected and must not be "synced" with GitHub's button.

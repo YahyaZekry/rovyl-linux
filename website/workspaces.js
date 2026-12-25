@@ -21,7 +21,7 @@ window.ROVYL = {
     "mouseButton": "middle",
     "mouseMode": "click",
     "theme": "black",
-    "version": "1.20.0",
+    "version": "1.20.1",
     "activeWorkspace": 0,
     "centerLabel": "Center",
     "handsFree": false,
