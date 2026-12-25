@@ -20,6 +20,7 @@ import {
 import { radialScrimGradient } from '../utils/radialScrim';
 import { getIcon } from '../iconMap';
 import { SmartIcon } from './SmartIcon';
+import { HEXAGON, pictureScale, resolveWheelLook, tileColours, tileRadius } from '../utils/wheelLook';
 import { useTranslation } from '../i18n/useTranslation';
 import type { AppItem, UIConfig } from '../types';
 
@@ -86,7 +87,9 @@ export const WheelPreview: React.FC<{ config: UIConfig; apps: AppItem[] }> = ({ 
 
   const iconSizePx = config.iconSize || 64;
   const minGap = config.appSpacing || 0;
-  const hoverColor = config.radialHoverColor || '#FFFFFF';
+  const look = resolveWheelLook(config, config.workspaces[config.activeWorkspaceIndex]?.color);
+  const hoverColor = look.highlight;
+  const isHexagon = look.shape === 'hexagon';
   const backdropOpacity = config.backdropOpacity ?? 1;
   const showLabels = config.alwaysShowAppLabels ?? false;
   const showPill = config.showWorkspacePill !== false;
@@ -424,13 +427,14 @@ export const WheelPreview: React.FC<{ config: UIConfig; apps: AppItem[] }> = ({ 
 
           <div
             className="zs-wheel-hub"
-            style={{ width: hubDiameter, height: hubDiameter, borderColor: `${hoverColor}55` }}
+            style={{ width: hubDiameter, height: hubDiameter, borderColor: `${hoverColor}55`, background: look.hub, color: look.hubRing }}
           />
 
           {showPill && (
             <div
               className="zs-wheel-pill"
               style={{
+                background: look.plate, borderColor: look.plateBorder, color: look.text,
                 /** `RadialMenu`'s own offset for the pill, so it lands where the real one does. */
                 transform: `translate(-50%, 0) translate(0, ${Math.round(actualMenuRadius + actualIconSize * 0.75 + 34)}px)`,
               }}
@@ -449,6 +453,9 @@ export const WheelPreview: React.FC<{ config: UIConfig; apps: AppItem[] }> = ({ 
             const isActive = index === 0;
             const label = getLabelPlacement(angleDeg, actualIconSize);
             const Icon = getIcon(item.iconName);
+            const own = tileColours(look, item.tileColor);
+            const tileBorder = isActive ? hoverColor : own.border;
+            const fill = isActive ? look.highlightFill : own.tile;
 
             return (
               <div
@@ -461,16 +468,16 @@ export const WheelPreview: React.FC<{ config: UIConfig; apps: AppItem[] }> = ({ 
                   style={{
                     width: actualIconSize,
                     height: actualIconSize,
-                    /** The real tile is opaque and takes its grey from the dimming; so does this one. */
-                    backgroundColor: isActive
-                      ? hoverColor
-                      : `rgb(${12 + Math.round(backdropOpacity * 10)}, ${12 + Math.round(backdropOpacity * 10)}, ${12 + Math.round(backdropOpacity * 10)})`,
-                    borderColor: isActive ? hoverColor : `rgba(255,255,255,${0.28 + backdropOpacity * 0.08})`,
-                    color: isActive ? '#0b0b0d' : '#fff',
+                    background: isHexagon ? tileBorder : fill,
+                    border: isHexagon ? 'none' : `1px solid ${tileBorder}`,
+                    borderRadius: tileRadius(look.shape),
+                    clipPath: isHexagon ? HEXAGON : undefined,
+                    color: isActive ? look.onHighlight : own.icon,
                   }}
                 >
+                  {isHexagon && <span className="zs-wheel-tile-face" style={{ clipPath: HEXAGON, background: fill }} />}
                   {item.customIconUrl ? (
-                    <SmartIcon src={item.customIconUrl} alt="" className="object-contain" />
+                    <SmartIcon src={item.customIconUrl} alt="" className="object-contain" displayScale={pictureScale(look.shape)} />
                   ) : (
                     <Icon size={Math.round(actualIconSize * 0.55)} strokeWidth={1.75} />
                   )}
@@ -483,9 +490,9 @@ export const WheelPreview: React.FC<{ config: UIConfig; apps: AppItem[] }> = ({ 
                       transform:
                         `translate(${label.originX}, ${label.originY})` +
                         ` translate(${label.x}px, ${label.y}px)`,
-                      background: isActive ? hoverColor : 'rgba(6,7,9,0.95)',
-                      borderColor: isActive ? hoverColor : 'rgba(255,255,255,0.2)',
-                      color: isActive ? '#0b0b0d' : '#fff',
+                      background: isActive ? hoverColor : look.plate,
+                      borderColor: isActive ? hoverColor : look.plateBorder,
+                      color: isActive ? look.onHighlight : look.text,
                     }}
                   >
                     {item.label}

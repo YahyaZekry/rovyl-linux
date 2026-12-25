@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { getIcon } from '../iconMap';
 import { SmartIcon } from './SmartIcon';
-import { getReadableForeground } from './RadialMenu';
+import { getReadableForeground } from '../utils/wheelLook';
 import { sectorIndexForDelta } from '../utils/radialSectors';
 import {
   HUB_TARGET,

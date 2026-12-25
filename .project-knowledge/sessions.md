@@ -131,3 +131,8 @@ Audit, all fixed: X11 short middle clicks never reached the app (XAllowEvents af
 X11 cannot hand a held button to an app: the server drops a second press of a button that is down. Long presses land as a click on release, and drags are dropped.
 
 Tested: built app on a private X display (settings, wheel, Arabic), `x11-gesture-smoke` against real X events. The new Wayland paths other than the KWin query rely on the hosted E2E run and still need use on the real desktop. Multi-monitor and scaling remain untested.
+
+
+### 2026-12-25 — Wheel themes
+
+Added six themes, custom tile/icon/highlight colors, tile shapes, glass, gradient, a color per shortcut and a highlight taken from the workspace. `src/utils/wheelLook.ts` resolves all of it for the wheel and the preview; a theme only writes three colors into the config, nothing stores its name. Glass is transparency without blur, because an app cannot blur the desktop behind its window. Workspace files accept a shortcut `color` and Linux `iconFile` paths. Removed the Windows icon libraries and the Windows wording that was still in the shortcut editor, and an unused outdated copy of the gesture helper in `resources/bin`.

@@ -304,6 +304,12 @@ export const DEFAULT_WORKSPACES: Workspace[] = [
 export const DEFAULT_UI_CONFIG: UIConfig = {
   accentColor: "#FFFFFF",
   radialHoverColor: "#FFFFFF",
+  radialTileColor: "",
+  radialIconColor: "#FFFFFF",
+  radialTileShape: "rounded",
+  radialGlassTiles: false,
+  radialGradient: false,
+  radialWorkspaceColor: false,
   menuRadius: 140,
   iconSize: 64,
   fixedPosition: true,

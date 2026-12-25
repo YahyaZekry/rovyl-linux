@@ -52,6 +52,9 @@ import {
   Undo2,
   Volume2,
   X,
+  Folder,
+  Globe,
+  Terminal,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
 import { SETTINGS_CORNERS } from '../types';
@@ -70,6 +73,7 @@ import {
   statusDockIsActive,
   type DockPosition,
 } from '../utils/screenDocks';
+import { CLASSIC_TILE, WHEEL_THEMES, hexOr, resolveWheelLook } from '../utils/wheelLook';
 import { getIcon } from '../iconMap';
 import { resolveWebsiteIconFields } from '../siteFavicon';
 import { hostLabelFromUrl, looksFetchable, normalizeSiteUrl, resolveWebsiteTitle } from '../siteTitle';
@@ -1398,6 +1402,68 @@ export const PrecisionSettings: React.FC<PrecisionSettingsProps> = ({
           choices: [{ value: 'black', label: t('themeBlack') }, { value: 'white', label: t('themeWhite') }],
           onChange: (value) => update('appearanceTheme', value as UIConfig['appearanceTheme']),
         },
+        {
+          key: 'wheelTheme', group: t('groupColors'), title: t('wheelTheme'), description: t('wheelThemeDesc'),
+          kind: 'widget', keywords: 'theme color colour palette nord catppuccin dracula gruvbox light',
+          widget: (
+            <WheelThemePicker
+              config={config}
+              onPick={(theme) => setConfig((current) => ({
+                ...current,
+                radialTileColor: theme.tile,
+                radialIconColor: theme.icon,
+                radialHoverColor: theme.highlight,
+              }))}
+            />
+          ),
+        },
+        {
+          key: 'radialHoverColor', configKey: 'radialHoverColor', group: t('groupColors'), title: t('hoverColor'),
+          description: t('hoverColorDesc'),
+          kind: 'color', value: config.radialHoverColor ?? '#FFFFFF',
+          onChange: (value) => update('radialHoverColor', String(value)),
+        },
+        {
+          key: 'radialTileColor', configKey: 'radialTileColor', group: t('groupColors'), title: t('tileColor'),
+          description: t('tileColorDesc'),
+          kind: 'color', value: config.radialTileColor || CLASSIC_TILE,
+          onChange: (value) => update('radialTileColor', String(value)),
+        },
+        {
+          key: 'radialIconColor', configKey: 'radialIconColor', group: t('groupColors'), title: t('iconColor'),
+          description: t('iconColorDesc'),
+          kind: 'color', value: config.radialIconColor ?? '#FFFFFF',
+          onChange: (value) => update('radialIconColor', String(value)),
+        },
+        {
+          key: 'radialGradient', configKey: 'radialGradient', group: t('groupColors'), title: t('gradientHighlight'),
+          description: t('gradientHighlightDesc'),
+          kind: 'bool', enabled: config.radialGradient === true,
+          onToggle: () => update('radialGradient', config.radialGradient !== true),
+        },
+        {
+          key: 'radialWorkspaceColor', configKey: 'radialWorkspaceColor', group: t('groupColors'), title: t('workspaceHighlight'),
+          description: t('workspaceHighlightDesc'),
+          kind: 'bool', enabled: config.radialWorkspaceColor === true,
+          onToggle: () => update('radialWorkspaceColor', config.radialWorkspaceColor !== true),
+        },
+        {
+          key: 'radialTileShape', configKey: 'radialTileShape', group: t('groupColors'), title: t('tileShape'),
+          description: t('tileShapeDesc'),
+          kind: 'segmented', current: config.radialTileShape ?? 'rounded',
+          choices: [
+            { value: 'rounded', label: t('shapeRounded') },
+            { value: 'circle', label: t('shapeCircle') },
+            { value: 'hexagon', label: t('shapeHexagon') },
+          ],
+          onChange: (value) => update('radialTileShape', value as UIConfig['radialTileShape']),
+        },
+        {
+          key: 'radialGlassTiles', configKey: 'radialGlassTiles', group: t('groupColors'), title: t('glassTiles'),
+          description: t('glassTilesDesc'),
+          kind: 'bool', enabled: config.radialGlassTiles === true,
+          onToggle: () => update('radialGlassTiles', config.radialGlassTiles !== true),
+        },
         range('radius', t('wheel'), t('orbitalRadius'),
           t('orbitalRadiusDesc'),
           config.menuRadius, MENU_RADIUS_RANGE.min, MENU_RADIUS_RANGE.max,
@@ -1411,12 +1477,6 @@ export const PrecisionSettings: React.FC<PrecisionSettingsProps> = ({
           t('targetSpacingDesc'),
           config.appSpacing ?? 10, 0, 40, (value) => update('appSpacing', value), (value) => `${Math.round(value)} px`,
           1, 'appSpacing'),
-        {
-          key: 'radialHoverColor', configKey: 'radialHoverColor', group: t('wheel'), title: t('hoverColor'),
-          description: t('hoverColorDesc'),
-          kind: 'color', value: config.radialHoverColor ?? '#FFFFFF',
-          onChange: (value) => update('radialHoverColor', String(value)),
-        },
         {
           key: 'aim', configKey: 'radialSelectionMode', group: t('wheel'), title: t('targeting'),
           /**
@@ -3169,6 +3229,44 @@ function SelectSettingControl({ item, describedBy }: { item: SettingItem; descri
   );
 }
 
+function WheelThemePicker({ config, onPick }: { config: UIConfig; onPick: (theme: (typeof WHEEL_THEMES)[number]) => void }) {
+  const { t } = useTranslation(usePanelLanguage());
+  return (
+    <div className="zs-themes" role="radiogroup" aria-label={t('wheelTheme')}>
+      {WHEEL_THEMES.map((theme) => {
+        const look = resolveWheelLook({ backdropOpacity: 1, radialTileColor: theme.tile, radialIconColor: theme.icon, radialHoverColor: theme.highlight });
+        const chosen = hexOr(config.radialTileColor, '') === theme.tile
+          && hexOr(config.radialIconColor, '#FFFFFF') === theme.icon
+          && hexOr(config.radialHoverColor, '#FFFFFF') === theme.highlight;
+        return (
+          <button key={theme.id} type="button" role="radio" aria-checked={chosen} className="zs-theme" onClick={() => onPick(theme)}>
+            <span aria-hidden>
+              <i style={{ background: look.tile, borderColor: look.border, color: look.icon }}><Folder size={13} /></i>
+              <i style={{ background: look.highlight, borderColor: look.highlight, color: look.onHighlight }}><Globe size={13} /></i>
+              <i style={{ background: look.tile, borderColor: look.border, color: look.icon }}><Terminal size={13} /></i>
+            </span>
+            {theme.name}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** One optional colour: a swatch, and a way back to "no colour of its own". */
+function OptionalColor({ value, label, onChange }: { value?: string; label: string; onChange: (value: string | undefined) => void }) {
+  const { t } = useTranslation(usePanelLanguage());
+  return (
+    <div className="zs-tile-color">
+      <label className={`zs-color-swatch${value ? '' : ' is-unset'}`} title={t('openColorPalette')}>
+        <span style={value ? { backgroundColor: value } : undefined} />
+        <input type="color" value={hexOr(value, '#3B82F6')} aria-label={label} onChange={(event) => onChange(event.target.value.toUpperCase())} />
+      </label>
+      {value && <button type="button" className="zs-btn" onClick={() => onChange(undefined)}>{t('colorClear')}</button>}
+    </div>
+  );
+}
+
 function ColorSettingControl({ item, describedBy }: { item: SettingItem; describedBy?: string }) {
   const { t } = useTranslation(usePanelLanguage());
   const normalizedValue = normalizeHexInput(item.value ?? '') ?? '#FFFFFF';
@@ -3719,7 +3817,7 @@ function launchModeRisk(commandType: AppItem['commandType'], mode: 'normal' | 'r
       ? 'Reuses the browser already running: the page can land in an existing window or tab group instead of a new one, and profile or private windows may be ignored.'
       : 'Reuses the process already running: an IDE can switch the project open in the current window instead of opening another. Apps without support fall back to a normal launch.';
   }
-  return 'Reads the executable once so Microsoft Windows keeps it cached, which can shorten the first launch. Some apps show a splash or a second instance when reused, and unsupported ones fall back to a normal launch.';
+  return 'Reads the executable once so the system keeps it cached, which can shorten the first launch. Some apps show a splash or a second instance when reused, and unsupported ones fall back to a normal launch.';
 }
 
 /**
@@ -5209,6 +5307,16 @@ function WorkspaceManager({
            * `aria-disabled`, and the click does nothing.
            */}
           <div className="zs-workspace-flags">
+            <label className="zs-flag-btn zs-workspace-color" data-tip={t('workspaceColor')}>
+              <span className="zs-color-swatch"><span style={{ backgroundColor: hexOr(workspace.color, '#FFFFFF') }} />
+                <input
+                  type="color"
+                  value={hexOr(workspace.color, '#FFFFFF')}
+                  aria-label={t('workspaceColor')}
+                  onChange={(event) => updateWorkspace(workspaceIndex, { color: event.target.value.toUpperCase() })}
+                />
+              </span>
+            </label>
             <button
               type="button"
               role="switch"
@@ -5517,7 +5625,7 @@ function WorkspaceManager({
                 <div className="zs-add-form">
                   <button type="button" className="zs-folder-picker" onClick={chooseDocumentFile}>
                     <FileGlyph size={20} />
-                    <div><b>{filePath ? filePath.split(/[/\\]/).filter(Boolean).pop() : 'Select a file'}</b><small>{filePath || 'Opens with whatever Microsoft Windows uses for that file type'}</small></div>
+                    <div><b>{filePath ? filePath.split(/[/\\]/).filter(Boolean).pop() : 'Select a file'}</b><small>{filePath || 'Opens with your default app for that file type'}</small></div>
                     <ChevronRight size={15} />
                   </button>
                   <label className="zs-field"><span>Name</span><input value={fileLabel} onChange={(event) => setFileLabel(event.target.value)} placeholder="Name shown on the wheel" /></label>
@@ -5673,6 +5781,10 @@ function WorkspaceManager({
                         </div>
                       );
                     })()}
+                    <div className="zs-field">
+                      <span>{t('tileColor')}</span>
+                      <OptionalColor value={item.tileColor} label={t('tileColor')} onChange={(tileColor) => updateItem(index, { tileColor })} />
+                    </div>
                     {/*
                       Applications do not show the command: whoever added the shortcut already chose
                       the app, and the value is an AUMID (`Microsoft.WindowsTerminal_…!App`) that
@@ -5779,10 +5891,10 @@ function WorkspaceManager({
                             {item.commandType === 'url' && (item.launchMode ?? 'normal') === 'reuse'
                               ? 'Uses the existing default browser process when available.'
                               : (item.launchMode ?? 'normal') === 'prewarm'
-                              ? 'Warms the Microsoft Windows file cache for this app and reuses an existing process when supported.'
+                              ? 'Reads the app into memory ahead of time and reuses an existing process when supported.'
                               : (item.launchMode ?? 'normal') === 'reuse'
                                 ? 'Prefers the existing IDE, app, or browser process.'
-                                : 'Uses the standard Microsoft Windows launch behavior.'}
+                                : 'Opens the app the usual way.'}
                           </small>
                         </div>
                         <div className="zs-segmented" role="radiogroup" aria-label={t('launchMode')}>
@@ -6415,7 +6527,7 @@ function ShortcutRecorder({
   const note = (() => {
     if (status.kind === 'checking') return { tone: 'muted', text: `Checking ${status.accelerator}…` };
     if (status.kind === 'invalid') {
-      return { tone: 'warn', text: `${status.accelerator} is not a combination Microsoft Windows can reserve. Include Ctrl, Alt or Shift.` };
+      return { tone: 'warn', text: `${status.accelerator} is not a combination your desktop can reserve. Include Ctrl, Alt or Shift.` };
     }
     if (status.kind === 'taken') {
       if (status.by) {
@@ -6426,7 +6538,7 @@ function ShortcutRecorder({
         tone: 'warn',
         text: status.hint
           ? `${status.accelerator} is already taken. ${status.hint}`
-          : `${status.accelerator} is already taken by another application, so Microsoft Windows will not give it to Rovyl. The shortcut was not changed.`,
+          : `${status.accelerator} is already taken by another application, so your desktop will not give it to Rovyl. The shortcut was not changed.`,
       };
     }
     return null;

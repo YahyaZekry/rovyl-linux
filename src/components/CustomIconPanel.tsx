@@ -20,16 +20,6 @@ interface IconLibrary {
 }
 
 /**
- * The icon libraries every Windows install has. Offered by name because the good ones live in
- * System32, which is not where anybody browses to on purpose.
- */
-const WINDOWS_LIBRARIES = [
-  { file: '%SystemRoot%\\System32\\shell32.dll', label: 'shell32.dll' },
-  { file: '%SystemRoot%\\System32\\imageres.dll', label: 'imageres.dll' },
-  { file: '%SystemRoot%\\System32\\ddores.dll', label: 'ddores.dll' },
-];
-
-/**
  * The last library listed, kept across mounts: the panel unmounts with its tab, and listing
  * imageres.dll again only to switch back from the glyphs would be a second of spinner for nothing.
  */
@@ -240,8 +230,8 @@ export function CustomIconPanel({
           )}
         </span>
         <div className="zs-custom-icon-copy">
-          <b>{busy ?? 'Drop a picture, an icon or a program here'}</b>
-          <small>PNG, JPG, SVG, WebP, ICO, or the icons inside an EXE or DLL. Ctrl+V pastes a picture or a copied path.</small>
+          <b>{busy ?? 'Drop a picture here'}</b>
+          <small>PNG, JPG, SVG, WebP or ICO. Ctrl+V pastes a picture or a copied path.</small>
           <button type="button" className="zs-btn" onClick={() => void browse()} disabled={Boolean(busy)}>
             <FolderOpen size={13} /> Browse…
           </button>
@@ -254,21 +244,6 @@ export function CustomIconPanel({
           <span>{error}</span>
         </p>
       )}
-
-      <div className="zs-custom-icon-sources">
-        <span>Windows icons</span>
-        {WINDOWS_LIBRARIES.map((entry) => (
-          <button
-            key={entry.file}
-            type="button"
-            className={library && library.path.toLowerCase().endsWith(`\\${entry.label}`) ? 'is-active' : ''}
-            onClick={() => void openFile(entry.file, false)}
-            disabled={Boolean(busy)}
-          >
-            {entry.label}
-          </button>
-        ))}
-      </div>
 
       {library && (
         <section className="zs-custom-icon-library" aria-label={`Icons in ${describeIconFile(library.path)}`}>
