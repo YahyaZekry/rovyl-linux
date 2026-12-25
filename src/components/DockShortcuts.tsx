@@ -451,7 +451,7 @@ export function DockShortcutsManager({
                   <FileGlyph size={20} />
                   <div>
                     <b>{filePath ? filePath.split(/[/\\]/).filter(Boolean).pop() : 'Select a file'}</b>
-                    <small>{filePath || 'Opens with whatever Windows uses for that file type'}</small>
+                    <small>{filePath || 'Opens with your default app for that file type'}</small>
                   </div>
                   <ChevronRight size={15} />
                 </button>

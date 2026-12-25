@@ -48,12 +48,12 @@ const WORKSPACE_KEYS = ['name', 'icon', 'iconFile', 'color', 'enabled', 'shortcu
 
 /** Which keys each kind admits. Anything else is an error, because a typo that is ignored is a setting that silently does nothing. */
 const SHORTCUT_KEYS: Record<ShortcutFileType, readonly string[]> = {
-  app: ['type', 'name', 'icon', 'iconFile', 'target', 'launch', 'recents', 'terminalForRecents', 'terminalCommands', 'openTerminal', 'workingDirectory'],
-  url: ['type', 'name', 'icon', 'iconFile', 'target', 'launch'],
-  folder: ['type', 'name', 'icon', 'iconFile', 'target'],
-  file: ['type', 'name', 'icon', 'iconFile', 'target'],
-  command: ['type', 'name', 'icon', 'iconFile', 'target', 'shell', 'window', 'workingDirectory'],
-  group: ['type', 'name', 'icon', 'iconFile', 'items'],
+  app: ['type', 'name', 'icon', 'iconFile', 'color', 'target', 'launch', 'recents', 'terminalForRecents', 'terminalCommands', 'openTerminal', 'workingDirectory'],
+  url: ['type', 'name', 'icon', 'iconFile', 'color', 'target', 'launch'],
+  folder: ['type', 'name', 'icon', 'iconFile', 'color', 'target'],
+  file: ['type', 'name', 'icon', 'iconFile', 'color', 'target'],
+  command: ['type', 'name', 'icon', 'iconFile', 'color', 'target', 'shell', 'window', 'workingDirectory'],
+  group: ['type', 'name', 'icon', 'iconFile', 'color', 'items'],
 };
 
 /**
@@ -64,7 +64,7 @@ const SHORTCUT_KEYS: Record<ShortcutFileType, readonly string[]> = {
 const FINDS_OWN_ICON: ReadonlySet<ShortcutFileType> = new Set(['app', 'file', 'url']);
 
 /** An absolute path, a UNC path, or one that starts with a `%VARIABLE%`; an icon number may follow. */
-const ICON_FILE_PATTERN = /^(%[^%\\/]+%|[A-Za-z]:[\\/]|\\\\)[^\r\n]*$/;
+const ICON_FILE_PATTERN = /^(%[^%\\/]+%|[A-Za-z]:[\\/]|\\\\|\/)[^\r\n]*$/;
 
 const sameIconFile = (a: string | undefined, b: string | undefined) =>
   Boolean(a && b) && a!.trim().toLowerCase() === b!.trim().toLowerCase();
@@ -97,6 +97,7 @@ function shortcutToFile(item: AppItem): Record<string, unknown> {
   const glyphIsShown = !FINDS_OWN_ICON.has(type) || item.iconSource === 'custom';
   if (icon && icon !== SHORTCUT_DEFAULT_ICONS[type] && glyphIsShown) out.icon = icon;
   if (item.iconSource === 'custom' && item.customIconFile?.trim()) out.iconFile = item.customIconFile.trim();
+  if (item.tileColor) out.color = item.tileColor;
 
   if (type === 'group') {
     out.items = (item.children ?? []).map(shortcutToFile);
@@ -161,6 +162,7 @@ export interface ShortcutFileData {
   name: string;
   icon?: string;
   iconFile?: string;
+  color?: string;
   target: string;
   launch?: 'normal' | 'reuse' | 'prewarm';
   recents?: boolean;
@@ -377,11 +379,15 @@ function validateShortcut(node: Node, where: string, depth: number): ShortcutFil
   const icon = optionalString(node, 'icon') || undefined;
   if (icon !== undefined) checkGlyphName(node, icon);
   const iconFile = optionalIconFile(node);
+  const color = optionalString(node, 'color') || undefined;
+  if (color && !/^#[0-9a-fA-F]{6}$/.test(color)) {
+    throw new FileError('"color" must be a hex colour such as "#3b82f6".', valueOffset(node, 'color'));
+  }
 
   if (type === 'group') {
     const items = child(node, 'items');
     if (!items) throw new FileError('A group needs an "items" list of shortcuts.', node.offset);
-    return { type, name, icon, iconFile, target: '', items: validateShortcutList(items, `${where}.items`, depth + 1) };
+    return { type, name, icon, iconFile, color, target: '', items: validateShortcutList(items, `${where}.items`, depth + 1) };
   }
 
   let target = requireString(node, 'target', `A "${type}" shortcut`).trim();
@@ -398,7 +404,7 @@ function validateShortcut(node: Node, where: string, depth: number): ShortcutFil
     }
   }
 
-  const out: ShortcutFileData = { type, name, icon, iconFile, target };
+  const out: ShortcutFileData = { type, name, icon, iconFile, color, target };
   if (type === 'app' || type === 'url') {
     const allowed = type === 'url' ? ['normal', 'reuse'] as const : ['normal', 'reuse', 'prewarm'] as const;
     out.launch = optionalEnum(node, 'launch', allowed);
@@ -440,7 +446,7 @@ function optionalIconFile(node: Node): string | undefined {
   if (!value) return undefined;
   if (!ICON_FILE_PATTERN.test(value)) {
     throw new FileError(
-      '"iconFile" is the full path to a picture, an .ico or a program, such as "C:\\\\Icons\\\\app.png" or "%SystemRoot%\\\\System32\\\\shell32.dll,4".',
+      '"iconFile" is the full path to a picture, an .ico or a program, such as "/home/me/icons/app.png".',
       valueOffset(node, 'iconFile'),
     );
   }
@@ -589,6 +595,7 @@ function buildItem(data: ShortcutFileData, state: MergeState): AppItem {
       label: data.name,
       iconName,
       ...icon,
+      ...(data.color ? { tileColor: data.color.toUpperCase() } : {}),
       command: '',
       description: previous?.description ?? SHORTCUT_DESCRIPTIONS.group,
       children: (data.items ?? []).map((entry) => buildItem(entry, state)),
@@ -605,6 +612,7 @@ function buildItem(data: ShortcutFileData, state: MergeState): AppItem {
     commandType: data.type,
     description: previous?.description ?? SHORTCUT_DESCRIPTIONS[data.type],
   };
+  if (data.color) item.tileColor = data.color.toUpperCase();
   if (data.launch && data.launch !== 'normal') item.launchMode = data.launch;
   if (data.recents) item.hasRecents = true;
   if (data.terminalForRecents) item.openTerminalForRecents = true;

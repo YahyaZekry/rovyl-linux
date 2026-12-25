@@ -35,7 +35,7 @@ heads.forEach((head, i) => {
 
 for (const [page, keys] of Object.entries({
   trigger: ['keyboard', 'mouse', 'menuHoldMinMs', 'mmbCalibration', 'doubleClickOpensMenu', 'radialPlacement', 'radialMonitor', 'threshold'],
-  appearance: ['theme', 'radius', 'iconSize', 'aim', 'backdrop'],
+  appearance: ['theme', 'wheelTheme', 'radialHoverColor', 'radialTileShape', 'radius', 'iconSize', 'aim', 'backdrop'],
   docks: ['shortcutDock', 'statusDock', 'dockPanelClearance'],
   spaces: ['workspaceRootMode'],
   general: ['openAtLogin', 'language'],

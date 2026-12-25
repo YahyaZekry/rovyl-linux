@@ -14,7 +14,7 @@ A radial launcher for the Linux desktop. Press a mouse button, aim, and your app
 
 <img src="docs/media/wheel.gif" alt="The wheel opens, a beam follows the pointer around the shortcuts, and scrolling switches to another workspace" width="760">
 
-[Install](#install) · [Desktop support](#desktop-support) · [Middle click](#your-middle-click-still-works) · [Build](#building)
+[Install](#install) · [Themes](#make-it-yours) · [Desktop support](#desktop-support) · [Middle click](#your-middle-click-still-works) · [Build](#building)
 
 <a href="https://buymeacoffee.com/YahyaZekry"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-ffdd00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Buy me a coffee"></a>
 
@@ -30,6 +30,16 @@ A radial launcher for the Linux desktop. Press a mouse button, aim, and your app
 - **Docks:** optional strips with your icons, or the clock, battery, network and volume.
 - **Quiet:** it starts in the tray, and can stay out of the way of fullscreen apps and games.
 - **Eight languages:** English, Arabic, Chinese, German, Japanese, Portuguese, Russian and Spanish. The workspace editor is still partly in English.
+
+## Make it yours
+
+Pick a theme, or set the tile, icon and highlight colors yourself. A live preview in **Settings → Appearance** shows every change. Themes come after v1.17.2; until the next release, [build from source](#building) to use them.
+
+<div align="center"><img src="docs/media/themes.png" alt="Six wheel themes: Classic, Nord, Catppuccin, Dracula, Gruvbox and Light" width="860"></div>
+
+Change the shape of the tiles, make them see-through, give a shortcut its own color, or let each workspace light up in a different one.
+
+<div align="center"><img src="docs/media/styles.png" alt="Glass, round and hexagon tiles, a color per shortcut, a gradient highlight, and a highlight taken from the workspace" width="860"></div>
 
 <table>
 <tr>

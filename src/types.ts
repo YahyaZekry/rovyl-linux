@@ -45,6 +45,8 @@ export interface AppItem {
    * for a picture that was pasted.
    */
   customIconFile?: string;
+  /** This shortcut's own tile colour, `#rrggbb`. Unset follows the wheel. */
+  tileColor?: string;
   direction?: string;
   command: string;
   /**
@@ -220,6 +222,15 @@ export interface UIConfig {
   accentColor: string;
   /** Color applied to the item pointed at in the radial menu. Optional for compatibility with old configs. */
   radialHoverColor?: string;
+  /** The wheel's own colours and shape, see `utils/wheelLook.ts`. An empty tile colour is automatic. */
+  radialTileColor?: string;
+  radialIconColor?: string;
+  radialTileShape?: 'rounded' | 'circle' | 'hexagon';
+  /** See-through tiles. Not blurred: an app cannot blur the desktop behind its own window. */
+  radialGlassTiles?: boolean;
+  radialGradient?: boolean;
+  /** Light the aimed shortcut in the workspace's colour instead of the highlight colour. */
+  radialWorkspaceColor?: boolean;
   menuRadius: number;
   iconSize: number;
   /**

@@ -1,3 +1,6 @@
+import {
+  HEXAGON, pictureScale, resolveWheelLook, tileColours, tileRadius, type WheelLook,
+} from '../utils/wheelLook';
 import React, { useCallback, useEffect, useLayoutEffect, useState, useRef } from 'react';
 import { Coordinates, AppItem, SystemStatus, UIConfig, Workspace } from '../types';
 import { getIcon } from '../iconMap';
@@ -426,9 +429,8 @@ interface RadialMenuItemProps {
   actualMenuRadius: number;
   actualIconSize: number;
   totalApps: number;
-  /** Narrow style props so parent config identity does not bust memo for every App re-render. */
-  backdropOpacity: number;
-  hoverColor: string;
+  /** Memoised by the wheel, so parent config identity does not bust memo for every App re-render. */
+  look: WheelLook;
   showLabels: boolean;
   alwaysShowAppLabels: boolean;
   folderStackLength: number;
@@ -543,19 +545,6 @@ export function roundedRectPathFromTop(size: number, inset: number, radius: numb
 export function snapToDevicePixel(value: number): number {
   const ratio = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
   return Math.round(value * ratio) / ratio;
-}
-
-/** Keeps icons and labels readable when the user picks a light or dark hover. */
-export function getReadableForeground(background: string): '#000000' | '#FFFFFF' {
-  const hex = background.replace('#', '');
-  if (!/^[0-9a-f]{6}$/i.test(hex)) return '#000000';
-  const [r, g, b] = [0, 2, 4].map((offset) => parseInt(hex.slice(offset, offset + 2), 16));
-  const luminance = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
-  return luminance > 0.56 ? '#000000' : '#FFFFFF';
-}
-
-function normalizeHoverColor(value?: string): string {
-  return /^#[0-9a-f]{6}$/i.test(value ?? '') ? value!.toUpperCase() : '#FFFFFF';
 }
 
 /**
@@ -838,8 +827,7 @@ const RadialMenuItem = React.memo(({
   actualMenuRadius,
   actualIconSize,
   totalApps,
-  backdropOpacity,
-  hoverColor,
+  look,
   showLabels,
   alwaysShowAppLabels,
   folderStackLength,
@@ -909,7 +897,10 @@ const RadialMenuItem = React.memo(({
     return () => window.clearTimeout(timer);
   }, [iconPending, app.command]);
   const presence = getSlicePresence(angularDistance);
-  const activeForeground = getReadableForeground(hoverColor);
+  const { shape, highlight: hoverColor, highlightFill, onHighlight: activeForeground } = look;
+  const own = tileColours(look, app.tileColor);
+  const isHexagon = shape === 'hexagon';
+  const tileBorder = isActive ? hoverColor : own.border;
   /**
    * Ring concentric with the tile. What has to be concentric is the stroke's CENTRE LINE, not its
    * outer edge: the rectangle is inset 1.25 on each side (half of the 2.5 stroke), so the centre
@@ -919,7 +910,7 @@ const RadialMenuItem = React.memo(({
    */
   const dwellRingSize = actualIconSize + 14;
   const dwellRingInset = (dwellRingSize - actualIconSize) / 2 - 1.25;
-  const dwellRingRadius = Math.min(18 + dwellRingInset, (dwellRingSize - 2.5) / 2);
+  const dwellRingRadius = Math.min((shape === 'rounded' ? 18 : actualIconSize) + dwellRingInset, (dwellRingSize - 2.5) / 2);
   const dwellRingPath = roundedRectPathFromTop(dwellRingSize, 1.25, dwellRingRadius);
 
   /**
@@ -933,7 +924,7 @@ const RadialMenuItem = React.memo(({
    */
   const fired = echo === 'fired';
   const waveSize = actualIconSize + 6;
-  const waveRadius = 21;
+  const waveRadius = shape === 'rounded' ? '21px' : '50%';
 
   return (
     <div
@@ -1067,7 +1058,7 @@ const RadialMenuItem = React.memo(({
                 top: '50%',
                 width: `${waveSize}px`,
                 height: `${waveSize}px`,
-                borderRadius: `${waveRadius}px`,
+                borderRadius: waveRadius,
                 border: `2px solid ${hoverColor}`,
               }}
               aria-hidden
@@ -1079,7 +1070,7 @@ const RadialMenuItem = React.memo(({
                 top: '50%',
                 width: `${waveSize}px`,
                 height: `${waveSize}px`,
-                borderRadius: `${waveRadius}px`,
+                borderRadius: waveRadius,
                 border: `2px solid ${hoverColor}`,
               }}
               aria-hidden
@@ -1102,7 +1093,7 @@ const RadialMenuItem = React.memo(({
              * borders — the corners come out jagged over a transparent window. The mask only exists
              * to clip raster icons, so it is only turned on when there is one.
              */
-            className={`w-full h-full rounded-[18px] flex items-center justify-center transition-[background-color,border-color,box-shadow] duration-150 relative ${hasRasterIcon ? 'overflow-hidden' : ''}`}
+            className={`w-full h-full flex items-center justify-center transition-[background-color,border-color,box-shadow] duration-150 relative ${hasRasterIcon ? 'overflow-hidden' : ''}`}
             style={{
               /**
                * The tile has to hold up on its own over a desktop we do not control: the background
@@ -1117,11 +1108,11 @@ const RadialMenuItem = React.memo(({
                * comes out uneven, with some dots lighter and others disappearing. At 0.985 the
                * visual difference from opaque is nil, but the cost on the edge is not.
                */
-              backgroundColor: isActive
-                ? hoverColor
-                : `rgb(${12 + Math.round(backdropOpacity * 10)}, ${12 + Math.round(backdropOpacity * 10)}, ${12 + Math.round(backdropOpacity * 10)})`,
-              border: isActive ? `1px solid ${hoverColor}` : `1px solid rgba(255,255,255,${0.28 + backdropOpacity * 0.08})`,
-              color: isActive ? activeForeground : '#fff',
+              background: isHexagon ? tileBorder : isActive ? highlightFill : own.tile,
+              border: isHexagon ? 'none' : `1px solid ${tileBorder}`,
+              borderRadius: tileRadius(shape),
+              clipPath: isHexagon ? HEXAGON : undefined,
+              color: isActive ? activeForeground : own.icon,
               /**
                * Double outline: light border on the inside + a dark 1px ring on the outside.
                * The tile separates itself from the desktop — on a light background the ring reads,
@@ -1133,6 +1124,14 @@ const RadialMenuItem = React.memo(({
                 : 'inset 0 1px 0 rgba(255,255,255,0.08), 0 0 0 1px rgba(0,0,0,0.5), 0 8px 22px rgba(0,0,0,0.42)',
             }}
           >
+            {/* A clipped shape cannot carry a CSS border: the outline is the plate behind this one. */}
+            {isHexagon && (
+              <span
+                className="absolute inset-[1.5px]"
+                style={{ clipPath: HEXAGON, background: isActive ? highlightFill : own.tile }}
+                aria-hidden
+              />
+            )}
             {/* Icon Container: Show either native icon OR vector icon, not both */}
             <div className="w-full h-full flex items-center justify-center relative">
               {app.customIconUrl && !remoteIconFailed ? (
@@ -1142,7 +1141,7 @@ const RadialMenuItem = React.memo(({
                   alt={app.label}
                   className="object-contain relative z-10"
                   size={actualIconSize}
-                  referenceScale={0.88}
+                  displayScale={pictureScale(shape)}
                   onError={() => setRemoteIconFailed(true)}
                 />
               ) : (
@@ -1190,9 +1189,9 @@ const RadialMenuItem = React.memo(({
             <div
               className="absolute -top-1 -left-1 min-w-[18px] h-[18px] px-1 rounded-full flex items-center justify-center z-30"
               style={{
-                background: isActive ? hoverColor : 'rgba(6,7,9,0.95)',
-                border: `1px solid ${isActive ? hoverColor : 'rgba(255,255,255,0.26)'}`,
-                color: isActive ? activeForeground : 'rgba(255,255,255,0.78)',
+                background: isActive ? hoverColor : look.plate,
+                border: `1px solid ${isActive ? hoverColor : look.plateBorder}`,
+                color: isActive ? activeForeground : look.text,
                 boxShadow: '0 0 0 1px rgba(0,0,0,0.5)',
                 fontFamily: 'var(--font-radial)',
                 fontSize: '11px',
@@ -1241,8 +1240,8 @@ const RadialMenuItem = React.memo(({
             <div
               className="flex items-center gap-1.5 pl-3 pr-2 py-1.5 rounded-full whitespace-nowrap"
               style={{
-                background: isActive ? hoverColor : 'rgba(6,7,9,0.95)',
-                border: `1px solid ${isActive ? hoverColor : 'rgba(255,255,255,0.2)'}`,
+                background: isActive ? hoverColor : look.plate,
+                border: `1px solid ${isActive ? hoverColor : look.plateBorder}`,
                 boxShadow: '0 0 0 1px rgba(0,0,0,0.45), 0 6px 18px rgba(0,0,0,0.45)',
                 paddingRight: shortcutHint ? undefined : '0.75rem',
               }}
@@ -1250,7 +1249,7 @@ const RadialMenuItem = React.memo(({
               <span
                 className="text-[12px] leading-none"
                 style={{
-                  color: isActive ? activeForeground : 'rgba(255,255,255,0.7)',
+                  color: isActive ? activeForeground : look.text,
                   fontFamily: 'var(--font-radial)',
                   fontWeight: 500,
                   letterSpacing: '-0.005em',
@@ -1262,10 +1261,10 @@ const RadialMenuItem = React.memo(({
                 <span
                   className="text-[10px] leading-none px-1.5 py-1 rounded-[5px]"
                   style={{
-                    color: isActive ? activeForeground : 'rgba(255,255,255,0.5)',
+                    color: isActive ? activeForeground : look.text,
                     background: isActive
                       ? (activeForeground === '#000000' ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.14)')
-                      : 'rgba(255,255,255,0.10)',
+                      : look.plateBorder,
                   }}
                 >
                   {shortcutHint}
@@ -1716,8 +1715,17 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
   /** The radial window: it is what sets the radius past which the real cursor is re-parked. */
   const viewportSizeRef = useRef(viewportSize);
   viewportSizeRef.current = viewportSize;
-  const radialHoverColor = normalizeHoverColor(config.radialHoverColor);
-  const radialHoverForeground = getReadableForeground(radialHoverColor);
+  const look = React.useMemo(
+    () => resolveWheelLook(config, currentWorkspace?.color),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      config.backdropOpacity, config.radialHoverColor, config.radialTileColor, config.radialIconColor,
+      config.radialTileShape, config.radialGlassTiles, config.radialGradient, config.radialWorkspaceColor,
+      currentWorkspace?.color,
+    ],
+  );
+  const radialHoverColor = look.highlight;
+  const radialHoverForeground = look.onHighlight;
   /**
    * The digits are drawn only when they DO something. `radialNumberLabels` is the choice of whether
    * to keep seeing them once the positions are learned, and it is read as `!== false` — but it
@@ -3987,7 +3995,6 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
                 rounded-full flex items-center justify-center z-20
                 ${centerFired ? 'zn-launch-pop-center' : ''}
                 ${isOpen ? 'pointer-events-auto cursor-pointer' : 'pointer-events-none cursor-default'}
-                ${isCenterActive ? '' : 'text-white/70'}
               `}
               style={{
                 /** Even side: `translate(-50%)` of an odd number lands on a half pixel and jags the circle. */
@@ -4002,10 +4009,10 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
                  * background goes from .78 to .90 because there is no longer a ring holding the
                  * outline over a light wallpaper.
                  */
-                backgroundColor: isCenterActive ? radialHoverColor : 'rgba(6,7,9,0.90)',
+                background: isCenterActive ? look.highlightFill : look.hub,
                 /** The border is not CSS — it is an SVG `<circle>` inside. See the ring's comment. */
                 border: 'none',
-                color: isCenterActive ? radialHoverForeground : undefined,
+                color: isCenterActive ? radialHoverForeground : look.text,
                 boxShadow: isCenterActive
                   ? `0 0 22px ${radialHoverColor}3d, 0 8px 22px rgba(0,0,0,0.55)`
                   : '0 1px 3px rgba(0,0,0,0.55), 0 8px 20px rgba(0,0,0,0.5)',
@@ -4049,7 +4056,7 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
                   /** Half a stroke inwards: that way the ring lines up with the disc's edge. */
                   r={(hubDiameter - 1.5) / 2}
                   fill="none"
-                  stroke={isCenterActive ? radialHoverColor : 'rgba(255,255,255,0.30)'}
+                  stroke={isCenterActive ? radialHoverColor : look.hubRing}
                   strokeWidth={1.5}
                   vectorEffect="non-scaling-stroke"
                 />
@@ -4065,7 +4072,7 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
                 >
                   <RovylLogo
                     size={Math.round(actualIconSize * 0.64)}
-                    color={isCenterActive ? radialHoverForeground : '#F4F2ED'}
+                    color={isCenterActive ? radialHoverForeground : look.icon}
                   />
                 </div>
               ) : (
@@ -4163,8 +4170,9 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
                 className="flex items-center gap-2 px-3 py-1.5 rounded-full whitespace-nowrap"
                 style={{
                   /* Opaque on its own: a translucent white wash disappeared over light desktops. */
-                  background: 'rgba(4,5,7,0.92)',
-                  border: '1px solid rgba(255,255,255,0.14)',
+                  background: look.plate,
+                  border: `1px solid ${look.plateBorder}`,
+                  color: look.text,
                   boxShadow: '0 0 0 1px rgba(0,0,0,0.45)',
                 }}
               >
@@ -4178,9 +4186,9 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
                   : folderStack.map((level) => level.label)
                 ).map((label, i) => (
                   <React.Fragment key={`${label}-${i}`}>
-                    {i > 0 && <span className="text-[11px] leading-none text-white/25">/</span>}
+                    {i > 0 && <span className="text-[11px] leading-none opacity-40">/</span>}
                     <span
-                      className="text-[11px] leading-none text-white/60"
+                      className="text-[11px] leading-none"
                       style={{ fontFamily: 'var(--font-radial)', fontWeight: 500 }}
                     >
                       {label}
@@ -4188,8 +4196,8 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
                   </React.Fragment>
                 ))}
                 <span
-                  className="text-[10px] leading-none text-white/45 px-1.5 py-1 rounded-[5px]"
-                  style={{ background: 'rgba(255,255,255,0.09)' }}
+                  className="text-[10px] leading-none px-1.5 py-1 rounded-[5px]"
+                  style={{ background: look.plateBorder }}
                 >
                   {isRoot ? centerLabel : strings.menuBack}
                 </span>
@@ -4250,8 +4258,7 @@ const RadialMenuInner: React.FC<RadialMenuProps> = ({
                     actualMenuRadius={actualMenuRadius}
                     actualIconSize={actualIconSize}
                     totalApps={currentLevelApps.length}
-                    backdropOpacity={config.backdropOpacity}
-                    hoverColor={radialHoverColor}
+                    look={look}
                     showLabels={config.showLabels}
                     alwaysShowAppLabels={config.alwaysShowAppLabels ?? false}
                     folderStackLength={folderStack.length}
