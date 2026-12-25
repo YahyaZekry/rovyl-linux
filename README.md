@@ -14,7 +14,7 @@ A radial launcher for the Linux desktop. Press a mouse button, aim, and your app
 
 <img src="docs/media/wheel.gif" alt="The wheel opens, a beam follows the pointer around the shortcuts, and scrolling switches to another workspace" width="760">
 
-[Install](#install) · [Themes](#make-it-yours) · [Desktop support](#desktop-support) · [Middle click](#your-middle-click-still-works) · [Build](#building)
+[Install](#install) · [Themes](#make-it-yours) · [Desktop support](#desktop-support) · [Middle click](#your-middle-click-still-works) · [Testers wanted](#testers-wanted) · [Build](#building)
 
 <a href="https://buymeacoffee.com/YahyaZekry"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-ffdd00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Buy me a coffee"></a>
 
@@ -90,7 +90,11 @@ If no window ever appears, your kernel may be blocking Electron's sandbox. Start
 ¹ Turn autoscroll on for the `rovyl-fwd-…` device in your desktop's mouse settings.
 ² Use a side button or the keyboard as the trigger if you need middle-button drags.
 
-Daily use is on Garuda (Arch), KDE Plasma 6, Wayland. Automated tests cover the gestures on Wayland and X11. **Several monitors and fractional scaling have not been tested yet**, so reports are welcome.
+### Testers wanted
+
+Rovyl has only been used for real on **one setup: Garuda Linux (Arch) with KDE Plasma 6 on Wayland**. Everything else in the table comes from the code and automated tests, not from daily use.
+
+If you run GNOME, Hyprland, Sway, Cinnamon, XFCE, X11, Fedora, Debian, Ubuntu, several monitors or fractional scaling, please try it and **[tell us how it went](https://github.com/YahyaZekry/rovyl-linux/issues/7)**. "It just works" is as useful as a bug.
 
 On Wayland a taskbar entry shows while the wheel is open, and the wheel cannot draw over some fullscreen games. The [Wayland notes](docs/wayland-port-plan.md) explain why.
 
