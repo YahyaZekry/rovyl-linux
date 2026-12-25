@@ -1,6 +1,6 @@
-# Linux maintenance release — v1.17.1 preparation
+# Release checklist
 
-> Updated: 2026-11-13. v1.17.1 is published on GitHub and the AUR package source; permissions-fixed AUR revision 1.17.1-2 was published on 2026-11-14; Chaotic-AUR review is pending.
+> Updated: 2026-12-25. v1.20.0 is published on GitHub and the AUR.
 
 ## Release notes
 
@@ -24,6 +24,13 @@ while downloading system dependencies because package servers could not be resol
 (`security.ubuntu.com` / `archive.ubuntu.com`); these runs did not reach code validation.
 Failed jobs were retried once; results remain pending. Wayland E2E was still running
 when checked. The older successful run links below do not verify this latest commit.
+
+## v1.20.0 publication (2026-12-25)
+
+- [x] First release made by `release.yml`: [Linux builds](https://github.com/YahyaZekry/rovyl-linux/actions/runs/51756101954) and [AUR publish](https://github.com/YahyaZekry/rovyl-linux/actions/runs/51756614812) passed; container image published.
+- [x] One AppImage and four deb files. AUR commit `0f09a71` is 1.20.0-1 with SHA-256 `3f04fe86471dc2413128d20807419f839100714b918845af3e145edd0c1f43b9`.
+- [x] Chaotic-AUR #4539 checked: still open and untriaged. Nothing to update there; it follows the AUR once accepted.
+- [ ] Reports from other desktops, several monitors and scaling: issue #7.
 
 ## v1.17.2 publication (2026-11-14)
 

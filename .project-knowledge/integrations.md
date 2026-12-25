@@ -28,9 +28,9 @@
 - Spawned with parent PID; exits when parent dies
 - Exact line grammar in `systems.md`; any Linux helper MUST reproduce it byte-for-byte (JS side parses with simple split/trim)
 
-## Distribution status (verified 2026-11-10)
+## Distribution status (verified 2026-12-25)
 
-- **AUR**: [rovyl-bin](https://aur.archlinux.org/packages/rovyl-bin) is live at **1.17.0-1**, maintained by `TheBearCode`; AUR RPC reports no out-of-date flag. This is the already-published release, not the pending maintenance build.
+- **AUR**: [rovyl-bin](https://aur.archlinux.org/packages/rovyl-bin) is at **1.20.0-1** (commit `0f09a71`), maintained by `TheBearCode`.
 - **Chaotic-AUR GitHub request**: [chaotic-aur/packages#4539](https://github.com/chaotic-aur/packages/issues/4539) remains **open**, labelled `request:new-pkg`, `needs-triage`, and `info:prebuilt`. The author's Linux-port explanation is present, and `waiting:issuer-feedback` was removed; no acceptance is recorded.
 - **Chaotic-AUR GitLab submission**: [pkgbuilds !3910](https://gitlab.com/chaotic-aur/pkgbuilds/-/merge_requests/3910) is **closed without merge** (`merged_at=null`, closed 2026-10-07). The `rovyl-bin` directory lookup on upstream `main` returns 404. Do not describe this as accepted or available from Chaotic-AUR.
 - **GitHub release flow**: `gh workflow run release.yml` on `main` releases the version in package.json; steps in `aur/README.md`. `scripts/version.mjs` runs in Tests and fails when the app changed since the last release without a new number.
