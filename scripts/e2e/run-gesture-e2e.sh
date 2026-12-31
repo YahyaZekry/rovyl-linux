@@ -17,6 +17,8 @@
 #   F  hotkey                -> HOTKEY_PRESSED via passive keyboard watch
 #   D  BLOCK + POS outside   -> swallowed (no BTN_LEFT on the forwarded node)
 #   E  BLOCK + POS inside    -> left click forwarded
+#   K-N which mice are copied: only while a button is in use, only those that have it,
+#       never another program's virtual pointer
 #
 set -euo pipefail
 
@@ -25,6 +27,12 @@ ROOT="$(cd "$SCRIPTS/../.." && pwd)"
 HELPER="$ROOT/backend/rovyl-helper-linux"
 [ -x "$HELPER" ] || { echo "helper not built: $HELPER"; exit 1; }
 [ -w /dev/uinput ] || { echo "/dev/uinput not writable (input group? uinput loaded?)"; exit 1; }
+
+# The virtual mouse is a real one to the desktop. A running Rovyl would grab it first, and KVM
+# software would follow it to the other computer, so on a machine in use this only does harm.
+if pgrep -f 'rovyl-helper-linux mouse-blocker-evdev|macshare-linuxhelper|deskflow|input-leap|barrierc?( |$)' >/dev/null; then
+  echo "close Rovyl and any shared-mouse software (TwinDesk, Deskflow, ...) first"; exit 1
+fi
 
 command -v gcc >/dev/null || { echo "gcc required"; exit 1; }
 
@@ -46,6 +54,13 @@ sleep 0.2
 "$TMP/vkbd" < "$FIFO3" > "$TMP/vk.out" 2>&1 &
 sleep 0.2
 exec 3>"$FIFO1" 4>"$FIFO2" 5>"$FIFO3"
+
+has_device() { grep -qxF "$1" /sys/class/input/input*/name 2>/dev/null; }
+
+# K: nothing asked for a mouse button yet -> no copy of the mouse may exist
+sleep 2.5
+if has_device "rovyl-fwd-e2e-test-mouse"; then echo "FAIL: K: the mouse was copied with no trigger set"; exit 1; fi
+echo "TRIGGER 4 click 6 400 30" >&3
 
 # wait for the helper's rescan to pick the device up and create the forwarded twin
 FWD=""
@@ -176,6 +191,28 @@ LEFT_AFTER=$(grep -c "KEY 272" "$TMP/fwd.out" || true); echo "DEBUG after=$LEFT_
 [ "$LEFT_AFTER" -gt "$LEFT_MID" ] || fail "E: click inside allowed rect was not delivered"
 
 echo "UNBLOCK" >&3
+
+# L: a button this mouse does not have -> its copy goes away; the right one brings it back
+echo "TRIGGER 5 click 6 400 30" >&3; sleep 2.5
+if has_device "rovyl-fwd-e2e-test-mouse"; then fail "L: a mouse without the trigger button is still copied"; fi
+echo "TRIGGER 4 click 6 400 30" >&3; sleep 0.8
+has_device "rovyl-fwd-e2e-test-mouse" || fail "L: the mouse was not picked up again"
+
+# M: trigger off -> the mouse is given back
+echo "TRIGGER OFF" >&3; sleep 2.5
+if has_device "rovyl-fwd-e2e-test-mouse"; then fail "M: the copy outlived the trigger"; fi
 echo "EXIT" >&3
+
+# N: another program's virtual pointer (remote control, KVM) is never copied: the copy would look
+#    like someone using this computer's own mouse. A remapper's output is the user's real mouse.
+mkfifo "$TMP/cmds2" "$TMP/g2" "$TMP/g3"
+"$TMP/vmouse" "e2e-other remote pointer" < "$TMP/g2" >/dev/null 2>&1 &
+"$TMP/vmouse" "input-remapper e2e-other mouse" < "$TMP/g3" >/dev/null 2>&1 &
+"$HELPER" mouse-blocker-evdev $$ e2e-other < "$TMP/cmds2" > "$TMP/helper2.out" 2>&1 &
+exec 6>"$TMP/g2" 7>"$TMP/g3" 8>"$TMP/cmds2"
+sleep 0.5; echo "TRIGGER 4 click 6 400 30" >&8; sleep 2.5
+if has_device "rovyl-fwd-e2e-other remote pointer"; then fail "N: a remote-control pointer was copied"; fi
+has_device "rovyl-fwd-input-remapper e2e-other mouse" || fail "N: a remapped mouse was ignored"
+echo "EXIT" >&8
 sleep 0.5
 echo "ALL GESTURE SCENARIOS PASS"

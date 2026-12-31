@@ -19,6 +19,7 @@
  * cursor-query and foreground-kwin ask KDE's KWin over the session bus, without input access.
  */
 
+#define _GNU_SOURCE /* strcasestr */
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
@@ -727,6 +728,27 @@ static int is_mouse_device(int fd) {
   return (key[BTN_LEFT / 8] & (1 << (BTN_LEFT % 8))) != 0;
 }
 
+/*
+ * Pointers that other programs create. Remote control and KVM software (TwinDesk, Deskflow,
+ * ydotool) also watches this computer's own mouse, to notice when somebody here picks it up. A
+ * copy of its pointer looks exactly like that: it sees its own click come back from a "local"
+ * mouse and hands control to the other computer. So a virtual pointer is left alone, unless it
+ * belongs to a remapper, whose virtual pointer IS the user's mouse (the real one is grabbed).
+ * Bluetooth mice live under /devices/virtual/misc/uhid and are not affected.
+ */
+static int is_foreign_virtual_device(const char *node, const char *name) {
+  static const char *const remappers[] = {
+    "input-remapper", "keyd", "kanata", "xremap", "evremap", "makima", NULL,
+  };
+  char link[PATH_MAX], target[PATH_MAX];
+  snprintf(link, sizeof(link), "/sys/class/input/%s", node);
+  if (!realpath(link, target) || !strstr(target, "/devices/virtual/input/")) return 0;
+  for (int i = 0; remappers[i]; i++) {
+    if (strcasestr(name, remappers[i])) return 0;
+  }
+  return 1;
+}
+
 static int is_keyboard_device(int fd) {
   unsigned char key[(KEY_MAX / 8) + 1] = {0};
   if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(key)), key) < 0) return 0;
@@ -852,6 +874,7 @@ static int create_forwarding_device(int src_fd, const char *src_name) {
 }
 
 static void drop_source_at(int i);
+static int mouse_is_needed(int fd);
 
 /* `name_filter` scopes grabbing for tests and CI: only mice whose name contains it. */
 static void scan_input_devices(const char *name_filter) {
@@ -871,7 +894,10 @@ static void scan_input_devices(const char *name_filter) {
     ioctl(fd, EVIOCGNAME(sizeof(name) - 1), name);
     if (strncmp(name, "rovyl-", 6) == 0) { close(fd); continue; }
 
-    if (is_mouse_device(fd)) {
+    /* A filter that is the whole name is a test choosing its own virtual mouse. */
+    int chosen = name_filter && strcmp(name, name_filter) == 0;
+    if (is_mouse_device(fd) && mouse_is_needed(fd) &&
+        (chosen || !is_foreign_virtual_device(de->d_name, name))) {
       if (source_count >= MAX_DEVICES) { close(fd); continue; }
       if (name_filter && (!name[0] || !strstr(name, name_filter))) { close(fd); continue; }
       /* already ours from an earlier scan: the node is still held, EVIOCGRAB would just EBUSY */
@@ -916,12 +942,23 @@ static void scan_input_devices(const char *name_filter) {
   closedir(dir);
 }
 
+static int any_button_down(int fd) {
+  unsigned char key[(KEY_MAX / 8) + 1] = {0};
+  if (ioctl(fd, EVIOCGKEY(sizeof(key)), key) < 0) return 0;
+  for (int code = BTN_LEFT; code <= BTN_TASK; code++) {
+    if (key[code / 8] & (1 << (code % 8))) return 1;
+  }
+  return 0;
+}
+
 static void rescan_input_devices(const char *name_filter) {
   /* poll tells us which nodes are really gone: POLLERR/POLLHUP on removal, and it never
    * false-positives the way a zero-length read probe would */
   for (int i = source_count - 1; i >= 0; i--) {
     struct pollfd p = {sources[i].ev_fd, POLLERR | POLLHUP, 0};
-    if (poll(&p, 1, 0) > 0 && (p.revents & (POLLERR | POLLHUP))) drop_source_at(i);
+    int gone = poll(&p, 1, 0) > 0 && (p.revents & (POLLERR | POLLHUP));
+    /* Rescans only run after a quiet second, so nothing is given back in the middle of a movement. */
+    if (gone || (!mouse_is_needed(sources[i].ev_fd) && !any_button_down(sources[i].ev_fd))) drop_source_at(i);
   }
   for (int i = kbd_count - 1; i >= 0; i--) {
     struct pollfd p = {kbd_fds[i], POLLERR | POLLHUP, 0};
@@ -997,6 +1034,27 @@ static int hotkey_mod_mask;
 
 static int hotkey_active;
 
+/* Tests scope the helper to their own devices with this; NULL in the app. */
+static const char *ev_name_filter;
+
+/*
+ * Grabbing a mouse means the desktop sees a copy of it, with settings of its own. That price is
+ * only worth paying while a button of that mouse opens the wheel or is being recorded. Without
+ * one, the overlay covers the whole monitor and takes the clicks beside the wheel by itself.
+ */
+static int mouse_is_needed(int fd) {
+  unsigned char key[(KEY_MAX / 8) + 1] = {0};
+  int vks[2] = {ev_trigger_vk, ev_shortcut_vk};
+  if (ev_record_mode) return 1;
+  if (!ev_trigger_vk && !ev_shortcut_vk) return 0;
+  if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(key)), key) < 0) return 0;
+  for (int i = 0; i < 2; i++) {
+    int code = vks[i] ? btn_code_for_vk(vks[i]) : 0;
+    if (code && (key[code / 8] & (1 << (code % 8)))) return 1;
+  }
+  return 0;
+}
+
 static void drop_source_at(int i) {
   /* A mouse unplugged mid-press never sends its release: end the gesture here. The others move
    * down one slot, so the pointers into the array have to move with them. */
@@ -1028,9 +1086,35 @@ static int ev_point_in(int x, int y, int l, int t, int r, int b) {
   return x >= l && x < r && y >= t && y < b;
 }
 
+/* Watches modifiers and the keyboard shortcut; the key itself always reaches the app. */
+static void ev_watch_key(unsigned int code, int value) {
+  int bit = mod_key_bit(code);
+  if (bit) {
+    if (value != 0) ev_mod_mask |= bit;
+    else ev_mod_mask &= ~bit;
+    /* Letting go of either half of the combination ends a held shortcut. */
+    if (hotkey_active && (ev_mod_mask & hotkey_mod_mask) != hotkey_mod_mask) {
+      hotkey_active = 0;
+      emit("HOTKEY_RELEASED");
+    }
+  } else if (hotkey_code && code == (unsigned)hotkey_code) {
+    /* Required modifiers held, extras tolerated: exact equality breaks as soon as any stale
+     * modifier bit is set in a live session. */
+    if (value == 1 && (ev_mod_mask & hotkey_mod_mask) == hotkey_mod_mask) {
+      hotkey_active = 1;
+      emit("HOTKEY_PRESSED");
+    } else if (value == 0 && hotkey_active) {
+      hotkey_active = 0;
+      emit("HOTKEY_RELEASED");
+    }
+  }
+}
+
 static void ev_handle_key(struct ev_source *src, unsigned int code, int value) {
   int vk = vk_for_btn_code(code);
   int press = value != 0; /* 2 = repeat: treat as held */
+
+  if (code < BTN_MISC) ev_watch_key(code, value); /* a mouse with keyboard keys on the same device */
 
   if (ev_shortcut_vk && vk == ev_shortcut_vk) {
     if (press) {
@@ -1249,10 +1333,16 @@ static void ev_apply_command(char *line) {
       ev_menu_min_ms = n >= 7 && atoi(parts[6]) > 0 ? atoi(parts[6]) : 0;
       ev_dbl_ms = n >= 8 && atoi(parts[7]) > 0 ? atoi(parts[7]) : 0;
       ev_trigger_vk = vk;
+      scan_input_devices(ev_name_filter);
+      if (source_count == 0) {
+        fprintf(stderr, "rovyl-helper-linux: no mouse with the trigger button could be opened yet; "
+                "if one is connected, check that the user is in the `input` group\n");
+      }
       emit(source_count > 0 ? "TRIGGER_READY" : "TRIGGER_FAILED");
     }
   } else if (strcmp(parts[0], "RECORD") == 0) {
     ev_record_mode = (n >= 2 && strcmp(parts[1], "ON") == 0);
+    if (ev_record_mode) scan_input_devices(ev_name_filter);
     emit(ev_record_mode ? "RECORD_READY" : "RECORD_OFF");
   } else if (strcmp(parts[0], "SHORTCUT_TRIGGER") == 0) {
     if (n >= 2 && strcmp(parts[1], "OFF") == 0) {
@@ -1266,6 +1356,7 @@ static void ev_apply_command(char *line) {
       ev_shortcut_vk = atoi(parts[1]);
       ev_shortcut_mod_mask = atoi(parts[2]);
       ev_shortcut_active = 0;
+      scan_input_devices(ev_name_filter);
       emit("SHORTCUT_TRIGGER_READY");
     }
   } else if (strcmp(parts[0], "WARP") == 0) {
@@ -1293,18 +1384,10 @@ static int ev_stdin_line(char *buf, size_t cap) {
 
 static void run_mouse_blocker_evdev(const char *name_filter) {
   for (int i = 0; i < MAX_DEVICES; i++) sources[i] = (struct ev_source){-1, -1, "", ""};
+  ev_name_filter = name_filter;
   scan_input_devices(name_filter);
   ev_last_stdin_ms = evdev_now_ms();
   emit("READY");
-  if (source_count == 0) {
-    if (name_filter) {
-      fprintf(stderr, "rovyl-helper-linux: no grabbable mouse devices found matching '%s'; "
-              "gesture capture will not fire (input group membership required)\n", name_filter);
-    } else {
-      fprintf(stderr, "rovyl-helper-linux: no grabbable mouse devices found; "
-              "gesture capture will not fire (input group membership required)\n");
-    }
-  }
 
   char buf[256];
   for (;;) {
@@ -1363,29 +1446,7 @@ static void run_mouse_blocker_evdev(const char *name_filter) {
         ssize_t got;
         while ((got = read(kbd_fds[i], evs, sizeof(evs))) > (ssize_t)0) {
           for (size_t k = 0; k < (size_t)got / sizeof(evs[0]); k++) {
-            if (evs[k].type == EV_KEY) {
-              int bit = mod_key_bit(evs[k].code);
-              if (bit) {
-                if (evs[k].value != 0) ev_mod_mask |= bit;
-                else ev_mod_mask &= ~bit;
-                /* Letting go of either half of the combination ends a held shortcut. */
-                if (hotkey_active && (ev_mod_mask & hotkey_mod_mask) != hotkey_mod_mask) {
-                  hotkey_active = 0;
-                  emit("HOTKEY_RELEASED");
-                }
-              } else if (hotkey_code && evs[k].code == (unsigned)hotkey_code) {
-                /** Press = fire; release is left alone so the app sees a normal key pair.
-                 * Subset match (required mods held, extras tolerated): exact equality breaks
-                 * the moment any untracked/stale modifier bit is set in a live session. */
-                if (evs[k].value == 1 && (ev_mod_mask & hotkey_mod_mask) == hotkey_mod_mask) {
-                  hotkey_active = 1;
-                  emit("HOTKEY_PRESSED");
-                } else if (evs[k].value == 0 && hotkey_active) {
-                  hotkey_active = 0;
-                  emit("HOTKEY_RELEASED");
-                }
-              }
-            }
+            if (evs[k].type == EV_KEY) ev_watch_key(evs[k].code, evs[k].value);
           }
         }
         if (got == 0 || (got < 0 && errno != EAGAIN)) {
@@ -1396,7 +1457,9 @@ static void run_mouse_blocker_evdev(const char *name_filter) {
         }
       }
     }
-    if (ready == 0) {
+    /* Not during a press: opening every device takes far longer than the 15 ms steps of a gesture,
+     * and would hold up both the pointer and the hand-over of a dragged button. */
+    if (ready == 0 && !ev_trigger_held && !ev_pending_passthrough) {
       rescan_input_devices(name_filter);
     }
     if (ev_blocking && evdev_now_ms() - ev_last_stdin_ms > BLOCK_WATCHDOG_MS) {

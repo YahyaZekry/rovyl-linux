@@ -94,7 +94,7 @@ If no window ever appears, your kernel may be blocking Electron's sandbox. Start
 | Launch without clicking | – | – | ✓ |
 | Middle-button drag and autoscroll | ✓ ¹ | ✓ ¹ | – ² |
 
-¹ Turn autoscroll on for the `rovyl-fwd-…` device in your desktop's mouse settings.
+¹ While a mouse button opens the wheel, Wayland desktops show a second mouse called `rovyl-fwd-…`. Set its options there (left-handed, speed, autoscroll): that is the one in use. With only the keyboard shortcut, it does not exist.
 ² Use a side button or the keyboard as the trigger if you need middle-button drags.
 
 ### Testers wanted

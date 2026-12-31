@@ -4,6 +4,8 @@
  * gesture helper's name-filter scopes grabbing to this device only, so the tester's real
  * mouse is never touched.
  *
+ * An argument replaces the device name.
+ *
  * stdin commands:
  *   m <dx> <dy>    relative move
  *   p <btn>        press   (1 left, 2 middle, 3 right)
@@ -30,7 +32,7 @@ static void ev(int type, int code, int value) {
 
 static void syn(void) { ev(EV_SYN, SYN_REPORT, 0); }
 
-int main(void) {
+int main(int argc, char **argv) {
 	fd = open("/dev/uinput", O_WRONLY);
 	if (fd < 0) { perror("open /dev/uinput"); return 1; }
 	ioctl(fd, UI_SET_EVBIT, EV_KEY);
@@ -43,7 +45,7 @@ int main(void) {
 	ioctl(fd, UI_SET_RELBIT, REL_Y);
 	ioctl(fd, UI_SET_RELBIT, REL_WHEEL);
 	struct uinput_user_dev u = {0};
-	strcpy(u.name, "e2e-test-mouse");
+	snprintf(u.name, sizeof(u.name), "%s", argc > 1 ? argv[1] : "e2e-test-mouse");
 	u.id.bustype = BUS_USB;
 	u.id.vendor = 0x1234;
 	u.id.product = 0x5678;

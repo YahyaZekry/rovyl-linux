@@ -2470,7 +2470,8 @@ ipcMain.on("set-radial-viewport", (_event, payload) => {
   if (Number.isFinite(n) && n >= 320 && n <= 4096) {
     radialViewportSize = Math.round(n);
   }
-  radialFullBleed = !!payload.fullBleed;
+  /** Wayland: the overlay itself has to take the clicks beside the wheel, see `mouse_is_needed` in the helper. */
+  radialFullBleed = !!payload.fullBleed || isWaylandNative;
   applyRadialMonitorSetting(payload.monitor);
   applyRadialPlacementSetting(payload.placement);
   const ring = Number(payload.ring);
