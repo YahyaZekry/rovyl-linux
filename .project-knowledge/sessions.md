@@ -152,3 +152,7 @@ The README and pinned issue #7 say plainly that only Garuda with KDE Wayland has
 Flathub and Snap were considered and declined: Rovyl grabs input devices and launches host programs. Flathub excludes host-dependent apps and forbids AI-written manifests and AI-opened submissions; Snap would need classic confinement, whose accepted categories do not include launchers. A Fedora COPR repository is the next possible step and needs a Fedora account.
 
 GitHub shows the fork as "50 commits behind". All 50 start at `73ea64b`, upstream's Windows-only Rust rewrite. This is expected and must not be "synced" with GitHub's button.
+
+## 2026-12-31: TwinDesk clicks, 1.20.2
+
+Clicks sent through TwinDesk jumped back because Rovyl on the **receiving** PC copied TwinDesk's virtual device. Every PC that receives clicks needs the fix, and Rovyl must be quit from the tray after updating: a running copy keeps the old helper. Details in `history.md`.
