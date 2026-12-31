@@ -2,6 +2,7 @@
 
 > Part of Rovyl/.project-knowledge/ | Written: 2026-12-25
 > Status: **planned, not started.** Do not begin without the maintainer's go-ahead.
+> The README announces it as "coming soon" at the maintainer's request (2026-12-31), without a date.
 
 ## Why
 

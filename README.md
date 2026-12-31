@@ -14,7 +14,7 @@ A radial launcher for the Linux desktop. Press a mouse button, aim, and your app
 
 <img src="docs/media/wheel.gif" alt="The wheel opens, a beam follows the pointer around the shortcuts, and scrolling switches to another workspace" width="760">
 
-[Install](#install) · [Themes](#make-it-yours) · [Desktop support](#desktop-support) · [Middle click](#your-middle-click-still-works) · [Testers wanted](#testers-wanted) · [Build](#building)
+[Install](#install) · [Themes](#make-it-yours) · [Desktop support](#desktop-support) · [Middle click](#your-middle-click-still-works) · [Testers wanted](#testers-wanted) · [Coming soon](#coming-soon-rust) · [Build](#building)
 
 <a href="https://buymeacoffee.com/YahyaZekry"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-ffdd00?style=for-the-badge&logo=buymeacoffee&logoColor=black" alt="Buy me a coffee"></a>
 
@@ -117,6 +117,12 @@ One button cannot paste and open a menu at the same moment, so Rovyl goes by how
 
 **Settings → Activation → Set it from your own clicks** finds the right timing from five presses. You can also open the wheel with a double-click, use a side button, or turn the mouse off and keep only the keyboard.
 
+## Coming soon: Rust
+
+A native Rust version of Rovyl is coming soon to Linux. The aim is a much smaller download, a wheel that appears faster, and one that can draw over fullscreen apps on desktops that allow it.
+
+It is still being planned, so there is nothing to try yet. Until it is ready, this version keeps getting fixes and new features.
+
 ## Building
 
 You need Node 20 or newer and the libraries for the C gesture helper. On Debian and Ubuntu:
@@ -137,7 +143,7 @@ npm run dist      # AppImage and deb in build-out/
 
 ## Credits and license
 
-A Linux port of [Rovyl](https://github.com/arshit09/rovyl), created for Windows by [Henry Cauan](https://github.com/HenryCauan/rovyl) and continued by arshit09. The Windows app has since been rewritten in Rust. This project carries on the Electron version, for Linux only.
+A Linux port of [Rovyl](https://github.com/arshit09/rovyl), created for Windows by [Henry Cauan](https://github.com/HenryCauan/rovyl) and continued by arshit09. The Windows app has since been rewritten in Rust. This project carries on the Electron version for Linux only, as an independent project with its own releases and features. It may still borrow ideas or code from upstream where they fit Linux.
 
 Released under the [GNU GPL v3.0](LICENSE).
 

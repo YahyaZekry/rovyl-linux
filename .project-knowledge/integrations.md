@@ -32,6 +32,7 @@
 
 - **AUR**: [rovyl-bin](https://aur.archlinux.org/packages/rovyl-bin) is at **1.20.2-1** (commit `363eeed`), maintained by `TheBearCode`.
 - **Chaotic-AUR GitHub request**: [chaotic-aur/packages#4539](https://github.com/chaotic-aur/packages/issues/4539) remains **open**, labelled `request:new-pkg`, `needs-triage`, and `info:prebuilt`. The author's Linux-port explanation is present, and `waiting:issuer-feedback` was removed; no acceptance is recorded.
+  - 2026-12-31: request text rewritten and [a comment added](https://github.com/chaotic-aur/packages/issues/4539#issuecomment-8240479759): independent Linux-only project, no longer follows upstream releases. Until it is accepted, a plain `garuda-update` does not bring Rovyl; use `paru -S rovyl-bin` or `garuda-update -a`.
 - **Chaotic-AUR GitLab submission**: [pkgbuilds !3910](https://gitlab.com/chaotic-aur/pkgbuilds/-/merge_requests/3910) is **closed without merge** (`merged_at=null`, closed 2026-10-07). The `rovyl-bin` directory lookup on upstream `main` returns 404. Do not describe this as accepted or available from Chaotic-AUR.
 - **RPM**: attached to GitHub releases from 1.20.1; install-tested on Fedora and openSUSE in CI. No repository yet (COPR possible).
 - **GitHub release flow**: `gh workflow run release.yml` on `main` releases the version in package.json; steps in `aur/README.md`. `scripts/version.mjs` runs in Tests and fails when the app changed since the last release without a new number.

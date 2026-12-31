@@ -30,7 +30,7 @@ when checked. The older successful run links below do not verify this latest com
 - [x] [Linux builds](https://github.com/YahyaZekry/rovyl-linux/actions/runs/52872000002), the container image and [AUR publish](https://github.com/YahyaZekry/rovyl-linux/actions/runs/52872620496) passed.
 - [x] AUR commit `363eeed` is 1.20.2-1; built from the AUR with makepkg, checksum passed.
 - [x] TwinDesk cause confirmed by the maintainer: with the old Rovyl closed on the receiving PC, clicks no longer jump back.
-- [ ] The same check with 1.20.2 running on that PC.
+- [x] The same check with 1.20.2 running on that PC: the maintainer reports it works.
 
 ## v1.20.1 publication (2026-12-25)
 
